@@ -91,7 +91,7 @@ export default function Discover() {
           }
         }
       });
-    }, { threshold: 0.85, rootMargin: '0px' });
+    }, { threshold: 0.90, rootMargin: '0px' });
 
     Array.from(container.children).forEach(child => observer.observe(child));
     return () => observer.disconnect();
@@ -141,7 +141,7 @@ export default function Discover() {
   return (
     <div
       ref={scrollContainerRef}
-      className="relative w-full h-full bg-black overflow-y-scroll snap-y snap-mandatory no-scrollbar"
+      className="relative w-full h-full bg-black overflow-y-scroll snap-y snap-proximity no-scrollbar"
       style={{ touchAction: 'pan-y' }}
     >
       {queue.map((track) => {
