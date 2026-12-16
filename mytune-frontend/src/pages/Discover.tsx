@@ -201,18 +201,23 @@ export default function Discover() {
             {/* Vignette */}
             <div className="absolute inset-0 bg-gradient-to-b from-black/50 via-transparent to-black/95 pointer-events-none" />
 
-            {/* Album art — centered upper half */}
+            {/* Album art — centered upper half with ambient playing aura */}
             <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none" style={{ paddingBottom: '45%' }}>
-              <img
-                src={track.cover_url}
-                className="w-52 h-52 sm:w-64 sm:h-64 rounded-2xl shadow-2xl object-cover border border-white/10"
-                alt={track.title}
-                draggable={false}
-              />
+              <div className="relative">
+                {isCurrent && isPlaying && (
+                  <div className="absolute -inset-3 rounded-3xl bg-[#C8F560]/20 blur-2xl animate-pulse" />
+                )}
+                <img
+                  src={track.cover_url}
+                  className="relative w-52 h-52 sm:w-64 sm:h-64 rounded-3xl shadow-2xl object-cover border border-white/15"
+                  alt={track.title}
+                  draggable={false}
+                />
+              </div>
             </div>
 
             {/* Bottom info row */}
-            <div className="absolute bottom-0 left-0 right-0 px-4 pb-[140px] md:pb-[90px] flex flex-row items-end justify-between gap-2 pointer-events-none">
+            <div className="absolute bottom-0 left-0 right-0 px-4 pb-[155px] md:pb-[102px] flex flex-row items-end justify-between gap-2 pointer-events-none">
 
               {/* Left: Track info + controls */}
               <div className="flex-1 min-w-0 flex flex-col gap-2 pointer-events-auto">
@@ -228,13 +233,13 @@ export default function Discover() {
                   @{track.artist.toLowerCase().replace(/\s+/g, '')}
                 </p>
 
-                {/* Play/Pause + Skip — only on current card */}
+                {/* Play/Pause + Skip + Lyrics — only on current card */}
                 {isCurrent && (
-                  <div className="flex items-center gap-3 mt-1">
+                  <div className="flex items-center gap-2.5 mt-1">
                     <button
                       onClick={() => toggle()}
-                      className="w-12 h-12 rounded-full flex items-center justify-center active:scale-90 transition-transform"
-                      style={{ background: '#D2EA7C', boxShadow: '0 4px 20px rgba(245,230,66,0.35)' }}
+                      className="w-12 h-12 rounded-full flex items-center justify-center active:scale-90 transition-transform bg-[#C8F560]"
+                      style={{ boxShadow: '0 4px 22px rgba(200,245,96,0.4)' }}
                     >
                       <span className="material-symbols-outlined text-black text-2xl" style={{ fontVariationSettings: "'FILL' 1" }}>
                         {isPlaying ? 'pause' : 'play_arrow'}
@@ -242,10 +247,16 @@ export default function Discover() {
                     </button>
                     <button
                       onClick={() => next(true)}
-                      className="w-10 h-10 rounded-full flex items-center justify-center active:scale-90 transition-transform"
-                      style={{ background: 'rgba(255,255,255,0.1)', backdropFilter: 'blur(12px)', border: '1px solid rgba(255,255,255,0.15)' }}
+                      className="w-10 h-10 rounded-full flex items-center justify-center active:scale-90 transition-transform glass"
                     >
                       <span className="material-symbols-outlined text-white text-xl" style={{ fontVariationSettings: "'FILL' 1" }}>skip_next</span>
+                    </button>
+                    <button
+                      onClick={() => window.dispatchEvent(new CustomEvent('mytune:open-now-playing'))}
+                      className="px-3.5 h-10 rounded-full flex items-center gap-1.5 active:scale-95 transition-transform glass text-xs font-bold text-white/90"
+                    >
+                      <span className="material-symbols-outlined text-[#C8F560] text-base">lyrics</span>
+                      Lyrics
                     </button>
                   </div>
                 )}

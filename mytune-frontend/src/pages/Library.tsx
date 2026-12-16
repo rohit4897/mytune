@@ -682,10 +682,34 @@ export default function Library() {
     );
   }
 
+  const greeting = (() => {
+    const h = new Date().getHours();
+    if (h < 12) return 'Good Morning';
+    if (h < 17) return 'Good Afternoon';
+    return 'Good Evening';
+  })();
+
   // ── Library List View ──────────────────────────────────────────────────────
   return (
-    <div className="inner-scroll h-full overflow-y-auto px-4 pt-6 w-full max-w-2xl mx-auto flex flex-col gap-6" style={{ paddingBottom: '120px' }}>
-      <h1 className="text-3xl font-black text-white">Your Library</h1>
+    <div className="inner-scroll h-full overflow-y-auto px-4 pt-6 w-full max-w-2xl mx-auto flex flex-col gap-6" style={{ paddingBottom: '130px' }}>
+      <div className="flex items-center justify-between gap-3">
+        <div>
+          <p className="text-xs font-bold text-[#C8F560] uppercase tracking-widest">{greeting}</p>
+          <h1 className="text-3xl font-black text-white">Your Library</h1>
+        </div>
+        {likedTracks.length > 0 && (
+          <button
+            onClick={() => {
+              const shuffled = [...likedTracks].sort(() => 0.5 - Math.random());
+              handlePlayQueue(shuffled);
+            }}
+            className="px-4 py-2 rounded-full bg-[#C8F560] text-black text-xs font-extrabold flex items-center gap-1.5 shadow-lg active:scale-95 transition-transform flex-shrink-0"
+          >
+            <span className="material-symbols-outlined text-base">shuffle</span>
+            Shuffle Liked
+          </button>
+        )}
+      </div>
 
       {/* Insta Songs & Downloader Section */}
       <section className="glass-card p-4 flex flex-col gap-3 border border-[#D2EA7C]/20">

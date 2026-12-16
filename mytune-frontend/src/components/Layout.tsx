@@ -54,11 +54,12 @@ export default function Layout() {
   }, [location.pathname]);
 
   return (
-    <div className="w-full text-white overflow-hidden flex flex-col md:flex-row relative" style={{ height: '100dvh', background: '#0a0a0f' }}>
+    <div className="w-full text-white overflow-hidden flex flex-col md:flex-row relative" style={{ height: '100dvh', background: '#06060a' }}>
 
       {/* Ambient background orbs */}
-      <div className="ambient-orb w-96 h-96 bg-[#D2EA7C]/8 top-[-10%] left-[-5%]" />
-      <div className="ambient-orb w-80 h-80 bg-purple-900/20 bottom-[10%] right-[-5%]" style={{ animationDelay: '4s', animationDuration: '22s' }} />
+      <div className="ambient-orb w-96 h-96 bg-[#C8F560]/10 top-[-12%] left-[-6%]" />
+      <div className="ambient-orb w-80 h-80 bg-cyan-500/10 top-[25%] right-[-10%]" style={{ animationDelay: '2s', animationDuration: '24s' }} />
+      <div className="ambient-orb w-80 h-80 bg-purple-700/15 bottom-[5%] left-[15%]" style={{ animationDelay: '4s', animationDuration: '22s' }} />
 
       {/* Double-back toast */}
       {backToast && (
@@ -80,8 +81,8 @@ export default function Layout() {
                 className={({ isActive }) => clsx(
                   'flex items-center gap-4 px-4 py-3 rounded-2xl transition-all duration-200',
                   isActive
-                    ? 'bg-[#D2EA7C]/15 text-[#D2EA7C]'
-                    : 'hover:bg-white/5 text-white/50 hover:text-white'
+                    ? 'bg-[#C8F560]/15 text-[#C8F560] border border-[#C8F560]/20'
+                    : 'hover:bg-white/5 text-white/55 hover:text-white border border-transparent'
                 )}
               >
                 {({ isActive }) => (
@@ -150,9 +151,9 @@ export default function Layout() {
         <nav
           className="md:hidden flex-shrink-0 w-full flex justify-around items-center z-50 relative"
           style={{
-            background: 'rgba(10, 10, 18, 0.75)',
-            backdropFilter: 'blur(28px) saturate(180%)',
-            WebkitBackdropFilter: 'blur(28px) saturate(180%)',
+            background: 'rgba(8, 8, 14, 0.85)',
+            backdropFilter: 'blur(30px) saturate(190%)',
+            WebkitBackdropFilter: 'blur(30px) saturate(190%)',
             borderTop: '1px solid rgba(255,255,255,0.08)',
             paddingBottom: 'env(safe-area-inset-bottom, 6px)',
             paddingTop: '6px',
@@ -165,14 +166,13 @@ export default function Layout() {
               to={item.path}
               className={({ isActive }) => clsx(
                 'flex flex-col items-center justify-center gap-[3px] flex-1 py-1 transition-all duration-200 relative',
-                isActive ? 'text-[#D2EA7C]' : 'text-white/35 hover:text-white/70'
+                isActive ? 'text-[#C8F560]' : 'text-white/40 hover:text-white/75'
               )}
             >
               {({ isActive }) => (
                 <>
-                  {/* Active pill indicator above icon */}
                   {isActive && (
-                    <span className="absolute top-0 left-1/2 -translate-x-1/2 w-6 h-0.5 rounded-full bg-[#D2EA7C]" />
+                    <span className="absolute top-0 left-1/2 -translate-x-1/2 w-6 h-0.5 rounded-full bg-[#C8F560] shadow-[0_0_8px_#C8F560]" />
                   )}
                   <span
                     className="material-symbols-outlined transition-all duration-200"

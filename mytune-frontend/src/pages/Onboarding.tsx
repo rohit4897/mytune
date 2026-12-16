@@ -37,11 +37,11 @@ export default function Onboarding({ session, onComplete }: OnboardingProps) {
   return (
     <div
       className="min-h-[100dvh] w-full flex flex-col items-center justify-center p-6 relative overflow-hidden"
-      style={{ background: '#0a0a0f' }}
+      style={{ background: '#06060a' }}
     >
       {/* Ambient orbs */}
-      <div className="absolute top-[-15%] left-1/2 -translate-x-1/2 w-[120%] h-[50vh] rounded-full blur-[120px] bg-[#D2EA7C]/6 pointer-events-none" />
-      <div className="absolute bottom-0 right-0 w-64 h-64 rounded-full blur-[80px] bg-purple-900/15 pointer-events-none" />
+      <div className="absolute top-[-15%] left-1/2 -translate-x-1/2 w-[120%] h-[50vh] rounded-full blur-[120px] bg-[#C8F560]/8 pointer-events-none" />
+      <div className="absolute bottom-0 right-0 w-64 h-64 rounded-full blur-[80px] bg-purple-700/15 pointer-events-none" />
 
       <div className="w-full max-w-sm z-10 flex flex-col items-center gap-6">
         <Logo className="w-36 h-10" showText={true} />
@@ -91,7 +91,7 @@ export default function Onboarding({ session, onComplete }: OnboardingProps) {
                     className="px-3 py-1.5 rounded-full text-xs font-bold transition-all active:scale-95"
                     style={
                       selectedGenres.includes(g)
-                        ? { background: '#D2EA7C', color: '#0a0a0f', boxShadow: '0 0 12px rgba(245,230,66,0.3)' }
+                        ? { background: '#C8F560', color: '#06060a', boxShadow: '0 0 12px rgba(200,245,96,0.3)' }
                         : { background: 'rgba(255,255,255,0.08)', border: '1px solid rgba(255,255,255,0.12)', color: 'rgba(255,255,255,0.6)' }
                     }
                   >
@@ -104,7 +104,7 @@ export default function Onboarding({ session, onComplete }: OnboardingProps) {
             <button
               type="submit" disabled={loading}
               className="w-full mt-1 font-extrabold text-base py-3.5 rounded-full transition-all hover:-translate-y-0.5 disabled:opacity-50 active:scale-95"
-              style={{ background: '#D2EA7C', color: '#0a0a0f', boxShadow: '0 4px 20px rgba(245,230,66,0.25)' }}
+              style={{ background: '#C8F560', color: '#06060a', boxShadow: '0 4px 22px rgba(200,245,96,0.28)' }}
             >
               {loading ? 'Setting up...' : '🎧 Start Listening'}
             </button>

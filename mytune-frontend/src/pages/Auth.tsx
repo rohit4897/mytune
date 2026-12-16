@@ -44,11 +44,11 @@ export default function Auth() {
   return (
     <div
       className="min-h-[100dvh] w-full flex flex-col items-center justify-center p-6 relative overflow-hidden"
-      style={{ background: '#0a0a0f' }}
+      style={{ background: '#06060a' }}
     >
       {/* Ambient orbs */}
-      <div className="absolute top-[-10%] left-[-5%] w-80 h-80 rounded-full blur-[100px] bg-[#D2EA7C]/8 pointer-events-none" />
-      <div className="absolute bottom-[-10%] right-[-5%] w-96 h-96 rounded-full blur-[120px] bg-purple-900/15 pointer-events-none" />
+      <div className="absolute top-[-10%] left-[-5%] w-80 h-80 rounded-full blur-[100px] bg-[#C8F560]/10 pointer-events-none" />
+      <div className="absolute bottom-[-10%] right-[-5%] w-96 h-96 rounded-full blur-[120px] bg-purple-700/15 pointer-events-none" />
 
       <div className="w-full max-w-sm z-10 flex flex-col items-center gap-8">
         <Logo className="w-44 h-12" showText={true} />
@@ -107,7 +107,7 @@ export default function Auth() {
             <button
               type="submit" disabled={loading}
               className="w-full mt-1 font-extrabold text-base py-3.5 rounded-full shadow-lg transition-all hover:-translate-y-0.5 disabled:opacity-50 disabled:pointer-events-none active:scale-95"
-              style={{ background: '#D2EA7C', color: '#0a0a0f', boxShadow: '0 4px 20px rgba(245,230,66,0.25)' }}
+              style={{ background: '#C8F560', color: '#06060a', boxShadow: '0 4px 22px rgba(200,245,96,0.28)' }}
             >
               {loading ? 'Processing...' : isLogin ? 'Sign In' : 'Sign Up'}
             </button>

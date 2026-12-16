@@ -5,6 +5,14 @@ import { usePlayer, Track } from '../context/PlayerContext';
 import AddToPlaylistModal from '../components/AddToPlaylistModal';
 import { fetchAudiusTrending, searchAllMusic } from '../lib/musicApi';
 
+const BROWSE_CATEGORIES = [
+  { title: 'Bollywood Hits', query: 'Hindi top hits songs', grad: 'linear-gradient(135deg, #f97316 0%, #db2777 100%)', icon: 'music_note' },
+  { title: 'Tollywood Vibes', query: 'Telugu top songs', grad: 'linear-gradient(135deg, #0ea5e9 0%, #6366f1 100%)', icon: 'graphic_eq' },
+  { title: 'Kollywood Mix', query: 'Tamil top songs', grad: 'linear-gradient(135deg, #10b981 0%, #0d9488 100%)', icon: 'headphones' },
+  { title: 'Punjabi Bangers', query: 'Punjabi top songs', grad: 'linear-gradient(135deg, #eab308 0%, #ea580c 100%)', icon: 'bolt' },
+  { title: 'Late Night Lo-Fi', query: 'lofi chill study beats', grad: 'linear-gradient(135deg, #8b5cf6 0%, #3b82f6 100%)', icon: 'nights_stay' },
+  { title: 'Pop Anthems', query: 'English pop top hits', grad: 'linear-gradient(135deg, #ec4899 0%, #8b5cf6 100%)', icon: 'star' },
+];
 const GENRES = ['Trending', 'Pop', 'Hip-Hop/Rap', 'Electronic', 'R&B/Soul', 'Lo-Fi', 'Rock'];
 const QUICK_LANG_CHIPS = [
   { label: 'Late Night Study', query: 'lofi chill study beats' },
@@ -132,13 +140,13 @@ export default function Search() {
           {/* Play Overlay */}
           <div className={`absolute inset-0 bg-black/45 flex items-center justify-center transition-opacity ${isCurrent ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}`}>
             {isCurrent && playerIsPlaying ? (
-              <div className="w-6 h-6 flex justify-between items-end">
-                <div className="w-1.5 bg-[#D2EA7C] h-full animate-bounce" style={{ animationDelay: '0ms' }} />
-                <div className="w-1.5 bg-[#D2EA7C] h-2/3 animate-bounce" style={{ animationDelay: '150ms' }} />
-                <div className="w-1.5 bg-[#D2EA7C] h-full animate-bounce" style={{ animationDelay: '300ms' }} />
+              <div className="w-6 h-5 flex justify-between items-end">
+                <div className="w-1.5 bg-[#C8F560] rounded-full eq-bar-1" />
+                <div className="w-1.5 bg-[#C8F560] rounded-full eq-bar-2" />
+                <div className="w-1.5 bg-[#C8F560] rounded-full eq-bar-3" />
               </div>
             ) : (
-              <div className="w-10 h-10 rounded-full flex items-center justify-center shadow-xl bg-[#D2EA7C]">
+              <div className="w-10 h-10 rounded-full flex items-center justify-center shadow-xl bg-[#C8F560]">
                 <span className="material-symbols-outlined text-black text-lg" style={{ fontVariationSettings: "'FILL' 1" }}>
                   play_arrow
                 </span>
@@ -290,7 +298,25 @@ export default function Search() {
         </section>
       ) : (
         /* Default Browse View */
-        <div className="flex flex-col gap-8 pb-4">
+        <div className="flex flex-col gap-8 pb-6">
+          {/* Editorial Category Cards */}
+          <section>
+            <h2 className="text-xl font-extrabold mb-3.5 text-white">Browse Vibes & Languages</h2>
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+              {BROWSE_CATEGORIES.map(cat => (
+                <button
+                  key={cat.title}
+                  onClick={() => setQuery(cat.query)}
+                  className="relative h-20 rounded-2xl p-3.5 text-left overflow-hidden shadow-lg active:scale-95 transition-transform border border-white/10"
+                  style={{ background: cat.grad }}
+                >
+                  <span className="text-sm font-black text-white leading-tight block pr-6 drop-shadow">{cat.title}</span>
+                  <span className="material-symbols-outlined absolute -bottom-2 -right-1 text-4xl text-white/25 rotate-12">{cat.icon}</span>
+                </button>
+              ))}
+            </div>
+          </section>
+
           {GENRES.map(genre => {
             const tracks = genreTracks[genre];
             if (!tracks) {

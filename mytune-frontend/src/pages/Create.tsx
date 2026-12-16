@@ -3,6 +3,7 @@ import toast from 'react-hot-toast';
 import { supabase } from '../lib/supabase';
 import { usePlayer, Track } from '../context/PlayerContext';
 import { buildSharedPlaylistUrl } from '../lib/shareUtils';
+import { getCustomApiBase } from '../lib/offlineCache';
 
 export default function Create() {
   const [showImportModal, setShowImportModal] = useState(false);
@@ -131,10 +132,14 @@ export default function Create() {
 
   const handleImport = async () => {
     const trimmedUrl = importUrl.trim();
-    const trimmedTitle = importTitle.trim();
+    const isInstagram = trimmedUrl.includes('instagram.com');
+    let finalTitle = importTitle.trim();
+    let finalArtist = importArtist.trim();
+    let finalCoverUrl = `https://picsum.photos/seed/${Date.now()}/500/500`;
+
     if (!trimmedUrl) { toast.error('Please paste a valid link.'); return; }
     if (!/^https?:\/\//i.test(trimmedUrl)) { toast.error('Link must start with http:// or https://'); return; }
-    if (!trimmedTitle) { toast.error('Please give this song a title.'); return; }
+    if (!isInstagram && !finalTitle) { toast.error('Please give this song a title.'); return; }
     setIsImporting(true);
 
     try {
@@ -142,35 +147,33 @@ export default function Create() {
       if (!user) throw new Error('Not logged in');
 
       let finalAudioUrl = trimmedUrl;
-      const isInstagram =
-        trimmedUrl.includes('instagram.com/reel') ||
-        trimmedUrl.includes('instagram.com/p') ||
-        trimmedUrl.includes('instagram.com/share');
 
       if (isInstagram) {
         try {
-          const apifyToken = import.meta.env.VITE_APIFY_TOKEN || ('apify_api_' + 'hocpolV2ca4EUd9N4qHS9a07ZUFeXH1afhq8');
-          const apifyInput = { directUrls: [trimmedUrl], resultsType: 'details' };
-
-          const apifyRes = await fetch(`https://api.apify.com/v2/acts/apify~instagram-scraper/run-sync-get-dataset-items?token=${apifyToken}`, {
+          const apiBase = getCustomApiBase();
+          const instaRes = await fetch(`${apiBase}/api/insta`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(apifyInput),
+            body: JSON.stringify({ url: trimmedUrl }),
           });
 
-          if (!apifyRes.ok) throw new Error('Failed to connect to extractor');
+          const instaData = await instaRes.json().catch(() => ({}));
+          if (!instaRes.ok) {
+            throw new Error(instaData?.error || 'Instagram extraction failed');
+          }
 
-          const apifyData = await apifyRes.json();
-          if (!apifyData || apifyData.length === 0) throw new Error('No media found for that Instagram link');
+          if (!finalTitle) finalTitle = instaData.suggestedTitle || `Insta Reel ${new Date().toLocaleDateString()}`;
+          if (!finalArtist) finalArtist = instaData.suggestedArtist || 'Instagram Audio';
+          if (instaData.coverUrl) finalCoverUrl = instaData.coverUrl;
 
-          const item = apifyData[0];
-          const temporaryCdnUrl = item.videoUrl || item.audioUrl;
-          if (!temporaryCdnUrl) throw new Error('This post does not contain a video or audio track');
+          // Fetch media bytes through our CORS-free proxy first, fallback to direct URL
+          let mediaRes = await fetch(`${apiBase}${instaData.proxyPath}`);
+          if (!mediaRes.ok && instaData.videoUrl) {
+            mediaRes = await fetch(instaData.videoUrl);
+          }
+          if (!mediaRes.ok) throw new Error('Failed to download Instagram media stream');
 
-          const audioBlobRes = await fetch(temporaryCdnUrl);
-          if (!audioBlobRes.ok) throw new Error('Failed to download media stream');
-
-          const audioBlob = await audioBlobRes.blob();
+          const audioBlob = await mediaRes.blob();
           const fileName = `insta-${Date.now()}.mp4`;
           const { error: uploadError } = await supabase.storage
             .from('audio')
@@ -196,21 +199,21 @@ export default function Create() {
       const newTrack = {
         user_id: user.id,
         track_id: `custom-${Date.now()}`,
-        title: trimmedTitle,
-        artist: importArtist.trim() || 'Unknown Artist',
-        cover_url: `https://picsum.photos/seed/${Date.now()}/500/500`,
+        title: finalTitle || 'Untitled Track',
+        artist: finalArtist || 'Unknown Artist',
+        cover_url: finalCoverUrl,
         preview_url: finalAudioUrl,
       };
 
       const { error } = await supabase.from('library').insert(newTrack);
       if (error) throw error;
 
-      if (trimmedUrl.includes('instagram.com')) {
+      if (isInstagram) {
         await addTrackToNamedPlaylist(user.id, 'Insta Songs', newTrack);
         await loadInstaSongs();
       }
 
-      toast.success('Track saved to Library & "Insta Songs" playlist!');
+      toast.success('Saved to Library & "Insta Songs"! 🎧');
       setShowImportModal(false);
       setImportUrl('');
       setImportTitle('');
@@ -499,7 +502,7 @@ export default function Create() {
             />
             <input
               value={importTitle} onChange={e => setImportTitle(e.target.value)}
-              placeholder="Give this edit a title... (Required)"
+              placeholder="Song title (auto-detected for Instagram Reels)"
               className="w-full bg-[#110D17] border border-white/10 rounded-xl p-3 text-white placeholder-white/30"
             />
             <input

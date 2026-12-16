@@ -43,6 +43,8 @@ export default function GlobalPlayer() {
   const [showSleepMenu, setShowSleepMenu] = useState(false);
   const [sleepNow, setSleepNow] = useState(Date.now());
   const [ambientPreset, setAmbientPreset] = useState<AmbientPreset>(ambientMixer.getPreset());
+  const [vinylMode, setVinylMode] = useState(false);
+  const touchStartYRef = useRef<number | null>(null);
   const activeLyricRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
@@ -80,8 +82,16 @@ export default function GlobalPlayer() {
       loadPlaylists();
       setShowPlaylistMenu(true);
     };
+    const openHandler = () => {
+      setClosing(false);
+      setShowNowPlaying(true);
+    };
     window.addEventListener('mytune:add-to-playlist', handler);
-    return () => window.removeEventListener('mytune:add-to-playlist', handler);
+    window.addEventListener('mytune:open-now-playing', openHandler);
+    return () => {
+      window.removeEventListener('mytune:add-to-playlist', handler);
+      window.removeEventListener('mytune:open-now-playing', openHandler);
+    };
   }, []);
 
   useEffect(() => {
@@ -152,6 +162,19 @@ export default function GlobalPlayer() {
     setClosing(true);
     setShowSleepMenu(false);
     setTimeout(() => { setShowNowPlaying(false); setClosing(false); }, 280);
+  };
+
+  const handleShareCurrentTrack = async () => {
+    if (!currentTrack) return;
+    const text = `Listening to ${currentTrack.title} by ${currentTrack.artist} on MyTune 🎧`;
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: currentTrack.title, text });
+      } else if (navigator.clipboard) {
+        await navigator.clipboard.writeText(text);
+        hotToast.success('Track info copied!');
+      }
+    } catch {}
   };
 
   if (!currentTrack) return null;
@@ -277,56 +300,66 @@ export default function GlobalPlayer() {
         <div
           className={`fixed inset-0 z-[200] flex flex-col ${closing ? 'now-playing-exit' : 'now-playing-enter'}`}
           style={{
-            background: '#0a0a0f',
+            background: '#06060a',
+          }}
+          onTouchStart={(e) => {
+            touchStartYRef.current = e.touches[0]?.clientY ?? null;
+          }}
+          onTouchEnd={(e) => {
+            if (touchStartYRef.current === null) return;
+            const endY = e.changedTouches[0]?.clientY ?? touchStartYRef.current;
+            if (endY - touchStartYRef.current > 110) {
+              closeNowPlaying();
+            }
+            touchStartYRef.current = null;
           }}
         >
           {/* Ambient blurred album art background */}
           <div
-            className="absolute inset-0 bg-cover bg-center"
+            className="absolute inset-0 bg-cover bg-center transition-all duration-700"
             style={{
               backgroundImage: `url(${currentTrack.cover_url})`,
-              filter: 'blur(60px) brightness(0.18) saturate(2)',
-              transform: 'scale(1.1)',
+              filter: 'blur(72px) brightness(0.24) saturate(2.1)',
+              transform: 'scale(1.15)',
             }}
           />
-          {/* Dark overlay */}
-          <div className="absolute inset-0 bg-gradient-to-b from-black/40 via-black/20 to-black/80" />
+          {/* Dark gradient scrim */}
+          <div className="absolute inset-0 bg-gradient-to-b from-black/50 via-black/25 to-[#06060a]/95" />
 
           {/* Content */}
-          <div className="relative z-10 flex flex-col h-full max-w-xl w-full mx-auto px-6 pt-safe-top pb-safe-bottom" style={{ paddingTop: 'max(env(safe-area-inset-top), 20px)', paddingBottom: 'max(env(safe-area-inset-bottom), 24px)' }}>
+          <div className="relative z-10 flex flex-col h-full max-w-xl w-full mx-auto px-6 pt-safe-top pb-safe-bottom" style={{ paddingTop: 'max(env(safe-area-inset-top), 14px)', paddingBottom: 'max(env(safe-area-inset-bottom), 20px)' }}>
+            {/* Swipe handle */}
+            <div className="w-10 h-1 bg-white/25 rounded-full mx-auto mb-3 flex-shrink-0" />
 
             {/* Top bar */}
-            <div className="flex items-center justify-between mb-4 sm:mb-6 flex-shrink-0">
-              <button onClick={closeNowPlaying} className="w-10 h-10 flex items-center justify-center rounded-full" style={{ background: 'rgba(255,255,255,0.08)' }}>
+            <div className="flex items-center justify-between mb-4 flex-shrink-0">
+              <button onClick={closeNowPlaying} className="w-10 h-10 flex items-center justify-center rounded-full glass">
                 <span className="material-symbols-outlined text-white text-xl">keyboard_arrow_down</span>
               </button>
               <div className="flex flex-col items-center gap-0.5">
-                <span className="text-white/40 text-[10px] font-bold uppercase tracking-widest">Now Playing</span>
-                <span className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${isFullTrack ? 'bg-[#D2EA7C]/20 text-[#D2EA7C]' : 'bg-white/10 text-white/60'}`}>
+                <span className="text-white/45 text-[10px] font-bold uppercase tracking-widest">Now Playing</span>
+                <span className={`text-[10px] font-extrabold px-2.5 py-0.5 rounded-full ${isFullTrack ? 'bg-[#C8F560]/20 text-[#C8F560] border border-[#C8F560]/25' : 'bg-white/10 text-white/65'}`}>
                   {isFullTrack ? 'FULL TRACK' : '30S PREVIEW'}
                 </span>
               </div>
               <div className="flex items-center gap-2">
                 <button
                   onClick={cycleAmbient}
-                  className={`w-10 h-10 flex items-center justify-center rounded-full ${ambientPreset !== 'off' ? 'text-[#D2EA7C]' : 'text-white'}`}
-                  style={{ background: ambientPreset !== 'off' ? 'rgba(210,234,124,0.18)' : 'rgba(255,255,255,0.08)' }}
+                  className={`w-10 h-10 flex items-center justify-center rounded-full border transition-colors ${ambientPreset !== 'off' ? 'bg-[#C8F560]/20 border-[#C8F560]/40 text-[#C8F560]' : 'glass text-white'}`}
                   title="Peaceful Focus Sound"
                 >
                   <span className="material-symbols-outlined text-xl">spa</span>
                 </button>
                 <button
                   onClick={() => setShowSleepMenu(true)}
-                  className={`w-10 h-10 flex items-center justify-center rounded-full relative ${sleepActive ? 'text-[#D2EA7C]' : 'text-white'}`}
-                  style={{ background: sleepActive ? 'rgba(210,234,124,0.18)' : 'rgba(255,255,255,0.08)' }}
+                  className={`w-10 h-10 flex items-center justify-center rounded-full border transition-colors ${sleepActive ? 'bg-[#C8F560]/20 border-[#C8F560]/40 text-[#C8F560]' : 'glass text-white'}`}
                   title="Sleep Timer"
                 >
                   <span className="material-symbols-outlined text-xl">bedtime</span>
                 </button>
                 <button
                   onClick={() => { setPendingTrack(currentTrack); loadPlaylists(); setShowPlaylistMenu(true); }}
-                  className="w-10 h-10 flex items-center justify-center rounded-full"
-                  style={{ background: 'rgba(255,255,255,0.08)' }}
+                  className="w-10 h-10 flex items-center justify-center rounded-full glass"
                   title="Add to playlist"
                 >
                   <span className="material-symbols-outlined text-white text-xl" style={{ fontVariationSettings: "'FILL' 0" }}>playlist_add</span>
@@ -334,37 +367,61 @@ export default function GlobalPlayer() {
               </div>
             </div>
 
-            {/* Album art */}
-            <div className="flex justify-center mb-4 sm:mb-6 flex-shrink-0">
-              <div
-                className="w-40 h-40 sm:w-56 sm:h-56 rounded-3xl overflow-hidden shadow-2xl"
-                style={{ boxShadow: '0 24px 80px rgba(0,0,0,0.6), 0 0 0 1px rgba(255,255,255,0.08)' }}
+            {/* Album art / Vinyl Mode toggle */}
+            <div className="flex justify-center mb-4 sm:mb-5 flex-shrink-0">
+              <button
+                type="button"
+                onClick={() => setVinylMode(v => !v)}
+                className={`relative w-44 h-44 sm:w-56 sm:h-56 overflow-hidden shadow-2xl transition-all duration-500 ${
+                  vinylMode ? 'rounded-full p-2 bg-gradient-to-br from-white/15 to-black/60' : 'rounded-3xl'
+                }`}
+                style={{
+                  boxShadow: isPlaying
+                    ? '0 24px 80px rgba(200,245,96,0.18), 0 0 0 1px rgba(255,255,255,0.12)'
+                    : '0 24px 80px rgba(0,0,0,0.65), 0 0 0 1px rgba(255,255,255,0.08)',
+                }}
+                title="Tap to switch between Cover and Vinyl view"
               >
                 <img
                   src={currentTrack.cover_url}
                   alt={currentTrack.title}
-                  className="w-full h-full object-cover"
+                  className={`w-full h-full object-cover transition-all ${
+                    vinylMode
+                      ? `rounded-full ${isPlaying ? 'vinyl-spin' : 'vinyl-spin-paused'}`
+                      : ''
+                  }`}
                 />
-              </div>
+                {vinylMode && (
+                  <div className="absolute inset-0 m-auto w-10 h-10 rounded-full bg-[#06060a] border-2 border-white/25 shadow-inner pointer-events-none" />
+                )}
+              </button>
             </div>
 
-            {/* Track info */}
-            <div className="flex items-start justify-between mb-3 sm:mb-4 flex-shrink-0">
+            {/* Track info + Share + Download */}
+            <div className="flex items-start justify-between mb-3 sm:mb-4 flex-shrink-0 gap-2">
               <div className="flex-1 min-w-0">
                 <h2 className="text-white text-xl sm:text-2xl font-black leading-tight truncate">{currentTrack.title}</h2>
-                <p className="text-white/50 text-sm sm:text-base font-semibold truncate mt-0.5">{currentTrack.artist}</p>
+                <p className="text-white/55 text-sm sm:text-base font-semibold truncate mt-0.5">{currentTrack.artist}</p>
               </div>
-              <button
-                onClick={() => handleDownload(currentTrack)}
-                disabled={downloading}
-                className="w-10 h-10 flex items-center justify-center rounded-full flex-shrink-0 ml-3 disabled:opacity-50"
-                style={{ background: 'rgba(255,255,255,0.08)' }}
-                title="Download & save offline"
-              >
-                <span className="material-symbols-outlined text-white/70 text-xl" style={{ fontVariationSettings: "'FILL' 0" }}>
-                  {downloading ? 'hourglass_top' : 'download'}
-                </span>
-              </button>
+              <div className="flex items-center gap-2 flex-shrink-0">
+                <button
+                  onClick={handleShareCurrentTrack}
+                  className="w-10 h-10 flex items-center justify-center rounded-full glass"
+                  title="Share track"
+                >
+                  <span className="material-symbols-outlined text-white/75 text-xl">share</span>
+                </button>
+                <button
+                  onClick={() => handleDownload(currentTrack)}
+                  disabled={downloading}
+                  className="w-10 h-10 flex items-center justify-center rounded-full glass disabled:opacity-50"
+                  title="Download & save offline"
+                >
+                  <span className="material-symbols-outlined text-white/75 text-xl" style={{ fontVariationSettings: "'FILL' 0" }}>
+                    {downloading ? 'hourglass_top' : 'download'}
+                  </span>
+                </button>
+              </div>
             </div>
 
             {/* Progress bar */}
@@ -524,53 +581,66 @@ export default function GlobalPlayer() {
         </div>
       )}
 
-      {/* ── Mini Player bar (always visible) ───────────────────── */}
+      {/* ── Floating Glass Pill Mini Player ─────────────────────── */}
       <div
-        className="fixed bottom-[65px] md:bottom-0 left-0 md:left-64 right-0 z-[60] flex flex-col gap-0 cursor-pointer"
+        className="fixed bottom-[70px] md:bottom-3 left-2.5 md:left-[17rem] right-2.5 md:right-4 z-[60] flex flex-col overflow-hidden rounded-2xl cursor-pointer shadow-2xl"
         style={{
-          background: 'rgba(10, 10, 18, 0.88)',
-          backdropFilter: 'blur(30px) saturate(200%)',
-          WebkitBackdropFilter: 'blur(30px) saturate(200%)',
-          borderTop: '1px solid rgba(255,255,255,0.08)',
+          background: 'rgba(14, 14, 22, 0.84)',
+          backdropFilter: 'blur(32px) saturate(200%)',
+          WebkitBackdropFilter: 'blur(32px) saturate(200%)',
+          border: '1px solid rgba(255,255,255,0.11)',
+          boxShadow: '0 12px 36px rgba(0,0,0,0.6), inset 0 1px 0 rgba(255,255,255,0.08)',
         }}
       >
+        {/* Subtle ambient album bleed behind mini player */}
+        <div
+          className="absolute inset-0 bg-cover bg-center opacity-20 pointer-events-none"
+          style={{ backgroundImage: `url(${currentTrack.cover_url})`, filter: 'blur(24px) saturate(1.8)' }}
+        />
+
         {/* Tap zone (album art + title) → opens Now Playing */}
-        <div className="flex items-center gap-3 px-3 pt-2.5 pb-1.5" onClick={openNowPlaying}>
-          <img src={currentTrack.cover_url} alt={currentTrack.title}
-            className="w-10 h-10 rounded-xl object-cover flex-shrink-0 shadow-md"
-            style={{ border: '1px solid rgba(255,255,255,0.1)' }} />
+        <div className="relative z-10 flex items-center gap-3 px-3 pt-2.5 pb-1.5" onClick={openNowPlaying}>
+          <div className="relative w-10 h-10 rounded-xl overflow-hidden flex-shrink-0 shadow-md border border-white/15">
+            <img src={currentTrack.cover_url} alt={currentTrack.title} className="w-full h-full object-cover" />
+            {isPlaying && (
+              <div className="absolute inset-0 bg-black/35 flex items-end justify-center gap-[2px] pb-1.5 px-2">
+                <span className="w-[3px] bg-[#C8F560] rounded-full eq-bar-1" />
+                <span className="w-[3px] bg-[#C8F560] rounded-full eq-bar-2" />
+                <span className="w-[3px] bg-[#C8F560] rounded-full eq-bar-3" />
+              </div>
+            )}
+          </div>
 
           <div className="flex flex-col min-w-0 flex-1">
             <span className="text-white font-bold text-sm leading-tight truncate">{currentTrack.title}</span>
-            <span className="text-white/40 text-[10px] truncate">{currentTrack.artist}</span>
+            <span className="text-white/50 text-[11px] truncate">{currentTrack.artist}</span>
           </div>
 
           {/* Quick controls — these don't propagate to open modal */}
           <div className="flex items-center gap-1 flex-shrink-0" onClick={e => e.stopPropagation()}>
-            <button onClick={prev} className="p-1 text-white/60 active:text-white transition-colors">
+            <button onClick={prev} className="p-1 text-white/65 active:text-white transition-colors">
               <span className="material-symbols-outlined text-[20px]" style={{ fontVariationSettings: "'FILL' 1" }}>skip_previous</span>
             </button>
 
             <button
               onClick={toggle}
-              className="w-8 h-8 rounded-full flex items-center justify-center shadow-md active:scale-90 transition-transform mx-0.5"
-              style={{ background: '#D2EA7C' }}
+              className="w-8 h-8 rounded-full flex items-center justify-center shadow-md active:scale-90 transition-transform mx-0.5 bg-[#C8F560]"
             >
               <span className="material-symbols-outlined text-black text-[20px]" style={{ fontVariationSettings: "'FILL' 1" }}>
                 {isPlaying ? 'pause' : 'play_arrow'}
               </span>
             </button>
 
-            <button onClick={() => next(true)} className="p-1 text-white/60 active:text-white transition-colors">
+            <button onClick={() => next(true)} className="p-1 text-white/65 active:text-white transition-colors">
               <span className="material-symbols-outlined text-[20px]" style={{ fontVariationSettings: "'FILL' 1" }}>skip_next</span>
             </button>
           </div>
         </div>
 
         {/* Progress bar */}
-        <div className="w-full relative h-3 flex items-center cursor-pointer" onClick={e => e.stopPropagation()}>
-          <div className="absolute left-0 right-0 h-0.5 bg-white/10 rounded-full pointer-events-none" />
-          <div className="absolute left-0 h-0.5 rounded-full bg-[#D2EA7C] pointer-events-none" style={{ width: `${pct}%` }} />
+        <div className="relative z-10 w-full h-2.5 flex items-center cursor-pointer" onClick={e => e.stopPropagation()}>
+          <div className="absolute left-0 right-0 h-[2px] bg-white/10 pointer-events-none" />
+          <div className="absolute left-0 h-[2px] bg-[#C8F560] pointer-events-none" style={{ width: `${pct}%` }} />
           <input
             type="range"
             min="0"
