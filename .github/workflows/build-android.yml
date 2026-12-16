@@ -6,6 +6,7 @@ on:
     branches: ["main"]
     paths:
       - "mytune-frontend/**"
+      - ".github/workflows/build-android.yml"
 
 jobs:
   build-apk:
@@ -25,11 +26,10 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Install Android 36 SDK Platform
-        run: sdkmanager "platforms;android-36" "build-tools;35.0.0"
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;35.0.0"
 
       - name: Build Frontend & Sync Capacitor
         run: |
