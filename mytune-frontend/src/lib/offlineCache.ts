@@ -1,12 +1,20 @@
 import localforage from 'localforage';
+import type { Track } from './musicApi';
 
-localforage.config({
+const audioStore = localforage.createInstance({
   name: 'MyTune',
   storeName: 'audio_cache',
 });
 
-const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
+const metaStore = localforage.createInstance({
+  name: 'MyTune',
+  storeName: 'offline_tracks',
+});
+
+const DEFAULT_API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
 const objectUrlCache = new Map<string, string>();
+
+export const CUSTOM_SERVER_KEY = 'mytune_custom_api_base';
 
 export interface AudioResolution {
   url: string;
@@ -15,15 +23,35 @@ export interface AudioResolution {
   isOfflineCached: boolean;
 }
 
-function isCustomOrDirectAudioTrack(track: { id: string; preview_url: string }): boolean {
+export function getCustomApiBase(): string {
+  try {
+    return (localStorage.getItem(CUSTOM_SERVER_KEY) || DEFAULT_API_BASE).replace(/\/$/, '');
+  } catch {
+    return DEFAULT_API_BASE;
+  }
+}
+
+export function setCustomApiBase(url: string) {
+  try {
+    const cleaned = url.trim().replace(/\/$/, '');
+    if (cleaned) localStorage.setItem(CUSTOM_SERVER_KEY, cleaned);
+    else localStorage.removeItem(CUSTOM_SERVER_KEY);
+  } catch {}
+}
+
+function isDirectFullStream(track: { id: string; preview_url: string; source?: string }): boolean {
   return (
+    track.source === 'audius' ||
+    track.source === 'custom' ||
+    track.id.startsWith('audius-') ||
     track.id.startsWith('custom-') ||
+    track.preview_url.includes('api.audius.co/') ||
     track.preview_url.includes('supabase.co/storage')
   );
 }
 
 function getApiUrl(path: string): string {
-  return `${API_BASE}${path}`;
+  return `${getCustomApiBase()}${path}`;
 }
 
 async function getBlobObjectUrl(trackId: string, blob: Blob): Promise<string> {
@@ -41,9 +69,10 @@ export const resolveAudioSource = async (track: {
   title: string;
   artist: string;
   preview_url: string;
+  source?: string;
 }): Promise<AudioResolution> => {
   try {
-    const cachedBlob = await localforage.getItem<Blob>(`audio_${track.id}`);
+    const cachedBlob = await audioStore.getItem<Blob>(`audio_${track.id}`);
     if (cachedBlob) {
       const blobUrl = await getBlobObjectUrl(track.id, cachedBlob);
       return {
@@ -53,8 +82,8 @@ export const resolveAudioSource = async (track: {
       };
     }
 
-    // Custom uploads / Instagram extractions already point to their full audio URL
-    if (isCustomOrDirectAudioTrack(track)) {
+    // Audius, custom uploads, and Supabase storage already stream full-length directly
+    if (isDirectFullStream(track)) {
       return {
         url: track.preview_url,
         fallbackUrl: track.preview_url,
@@ -62,9 +91,9 @@ export const resolveAudioSource = async (track: {
       };
     }
 
-    // Try serverless full-track stream endpoint
+    // For non-direct tracks (e.g. iTunes metadata), check custom personal server or /api/stream
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 7000);
+    const timer = setTimeout(() => controller.abort(), 6000);
     try {
       const searchRes = await fetch(
         getApiUrl(`/api/stream?q=${encodeURIComponent(`${track.title} ${track.artist}`)}`),
@@ -82,7 +111,7 @@ export const resolveAudioSource = async (track: {
         }
       }
     } catch {
-      // Fall back cleanly to preview URL when API is unavailable or slow
+      // Fall back cleanly to preview URL when API is unavailable
     } finally {
       clearTimeout(timer);
     }
@@ -107,17 +136,37 @@ export const getCachedAudioUrl = async (track: {
   title: string;
   artist: string;
   preview_url: string;
+  source?: string;
 }): Promise<string> => {
   const resolved = await resolveAudioSource(track);
   return resolved.url;
 };
 
-export const downloadAndCacheTrack = async (track: {
-  id: string;
-  title: string;
-  artist: string;
-  preview_url: string;
-}): Promise<'downloaded' | 'opened'> => {
+export const listOfflineTracks = async (): Promise<Track[]> => {
+  try {
+    const tracks: Track[] = [];
+    await metaStore.iterate<Track, void>((value) => {
+      if (value?.id) tracks.push(value);
+    });
+    return tracks;
+  } catch {
+    return [];
+  }
+};
+
+export const removeOfflineTrack = async (trackId: string): Promise<void> => {
+  await Promise.all([
+    audioStore.removeItem(`audio_${trackId}`),
+    metaStore.removeItem(trackId),
+  ]);
+  const existingUrl = objectUrlCache.get(trackId);
+  if (existingUrl) {
+    URL.revokeObjectURL(existingUrl);
+    objectUrlCache.delete(trackId);
+  }
+};
+
+export const downloadAndCacheTrack = async (track: Track): Promise<'downloaded' | 'opened'> => {
   const resolved = await resolveAudioSource(track);
   const candidates = [resolved.url, resolved.proxyUrl, resolved.fallbackUrl].filter(
     (u): u is string => Boolean(u)
@@ -130,8 +179,20 @@ export const downloadAndCacheTrack = async (track: {
       const blob = await res.blob();
       if (!blob || blob.size === 0) continue;
 
-      // Save in IndexedDB so future plays work offline
-      await localforage.setItem(`audio_${track.id}`, blob).catch(() => {});
+      // Save audio blob & metadata in IndexedDB for offline playback
+      await Promise.all([
+        audioStore.setItem(`audio_${track.id}`, blob).catch(() => {}),
+        metaStore.setItem(track.id, {
+          id: track.id,
+          title: track.title,
+          artist: track.artist,
+          cover_url: track.cover_url,
+          preview_url: track.preview_url,
+          duration: track.duration,
+          source: track.source,
+        }).catch(() => {}),
+      ]);
+
       const ext = blob.type.includes('mp4') || blob.type.includes('m4a') ? 'm4a' : 'mp3';
       const objectUrl = await getBlobObjectUrl(track.id, blob);
 
@@ -148,7 +209,6 @@ export const downloadAndCacheTrack = async (track: {
     }
   }
 
-  // Last resort if CORS blocks blob fetch: open direct URL in new tab
   window.open(resolved.fallbackUrl || resolved.url, '_blank', 'noopener,noreferrer');
   return 'opened';
 };

@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import toast from 'react-hot-toast';
 import { supabase } from '../lib/supabase';
 import { usePlayer, Track } from '../context/PlayerContext';
+import { listOfflineTracks, removeOfflineTrack } from '../lib/offlineCache';
 
 // ─── Preset gradient covers ────────────────────────────────────────────────
 const GRADIENT_PRESETS = [
@@ -271,6 +272,7 @@ function CoverPickerModal({
 // ─── Main Library Page ────────────────────────────────────────────────────────
 export default function Library() {
   const [likedTracks, setLikedTracks] = useState<any[]>([]);
+  const [offlineTracks, setOfflineTracks] = useState<Track[]>([]);
   const [playlists, setPlaylists] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -296,6 +298,8 @@ export default function Library() {
     const cachedPlaylists = safeParseJson<any[]>(localStorage.getItem('mytune_playlists'), []);
     if (cachedLiked.length) setLikedTracks(cachedLiked);
     if (cachedPlaylists.length) setPlaylists(cachedPlaylists);
+
+    listOfflineTracks().then(setOfflineTracks).catch(() => {});
 
     try {
       const { data: { user } } = await supabase.auth.getUser();
@@ -344,13 +348,29 @@ export default function Library() {
 
   const handlePlayQueue = (tracks: any[]) => {
     if (!tracks.length) return;
-    const q: Track[] = tracks.map(t => ({ id: t.track_id, title: t.title, artist: t.artist, cover_url: t.cover_url, preview_url: t.preview_url }));
+    const q: Track[] = tracks.map(t => ({
+      id: t.track_id || t.id,
+      title: t.title,
+      artist: t.artist,
+      cover_url: t.cover_url,
+      preview_url: t.preview_url,
+      duration: t.duration,
+      source: t.source,
+    }));
     playQueue(q, 0);
   };
 
   const handlePlayTrack = (startIndex: number) => {
     if (!playlistTracks.length) return;
-    const q: Track[] = playlistTracks.map(t => ({ id: t.track_id, title: t.title, artist: t.artist, cover_url: t.cover_url, preview_url: t.preview_url }));
+    const q: Track[] = playlistTracks.map(t => ({
+      id: t.track_id || t.id,
+      title: t.title,
+      artist: t.artist,
+      cover_url: t.cover_url,
+      preview_url: t.preview_url,
+      duration: t.duration,
+      source: t.source,
+    }));
     playQueue(q, startIndex);
   };
 
@@ -462,7 +482,7 @@ export default function Library() {
             </div>
             <div className="flex items-center gap-2">
               {/* Edit cover button */}
-              {selectedPlaylist.id !== 'liked' && (
+              {selectedPlaylist.id !== 'liked' && selectedPlaylist.id !== 'offline' && (
                 <button
                   onClick={() => setShowEditCover(true)}
                   className="w-9 h-9 rounded-full bg-black/40 backdrop-blur border border-white/20 flex items-center justify-center active:scale-90 transition-transform"
@@ -472,7 +492,7 @@ export default function Library() {
                 </button>
               )}
               {/* Delete */}
-              {selectedPlaylist.id !== 'liked' && (
+              {selectedPlaylist.id !== 'liked' && selectedPlaylist.id !== 'offline' && (
                 <button onClick={deletePlaylist} className="w-9 h-9 rounded-full bg-red-500/20 text-red-400 flex items-center justify-center active:scale-90 transition-transform" title="Delete">
                   <span className="material-symbols-outlined text-lg">delete</span>
                 </button>
@@ -509,7 +529,7 @@ export default function Library() {
             </div>
           ) : (
             playlistTracks.map((track, i) => {
-              const isActive = currentTrack?.id === track.track_id;
+              const isActive = currentTrack?.id === (track.track_id || track.id);
               return (
                 <div
                   key={track.id}
@@ -533,7 +553,10 @@ export default function Library() {
                     onClick={async e => {
                       e.stopPropagation();
                       try {
-                        if (selectedPlaylist.id === 'liked') {
+                        if (selectedPlaylist.id === 'offline') {
+                          await removeOfflineTrack(track.id);
+                          setOfflineTracks(prev => prev.filter(t => t.id !== track.id));
+                        } else if (selectedPlaylist.id === 'liked') {
                           const { error } = await supabase.from('library').delete().eq('id', track.id);
                           if (error) throw error;
                           setLikedTracks(prev => {
@@ -547,12 +570,12 @@ export default function Library() {
                         }
                         setPlaylistTracks(prev => {
                           const nextTracks = prev.filter(t => t.id !== track.id);
-                          if (selectedPlaylist.id !== 'liked') {
+                          if (selectedPlaylist.id !== 'liked' && selectedPlaylist.id !== 'offline') {
                             localStorage.setItem(`mytune_playlist_${selectedPlaylist.id}`, JSON.stringify(nextTracks));
                           }
                           return nextTracks;
                         });
-                        toast.success('Removed from playlist');
+                        toast.success(selectedPlaylist.id === 'offline' ? 'Removed from offline storage' : 'Removed from playlist');
                       } catch (err: any) {
                         toast.error(err?.message || 'Failed to remove track');
                       }
@@ -648,6 +671,18 @@ export default function Library() {
             </div>
             <p className="text-sm font-bold text-white truncate">Liked Songs</p>
             <p className="text-xs text-[#D2EA7C]">{likedTracks.length} songs</p>
+          </div>
+
+          {/* Offline Downloads */}
+          <div
+            onClick={() => { setSelectedPlaylist({ id: 'offline', name: 'Offline Downloads', cover: 'ocean' }); setPlaylistTracks(offlineTracks); }}
+            className="cursor-pointer group"
+          >
+            <div className="w-full aspect-square rounded-xl flex items-center justify-center mb-2 shadow-lg group-hover:scale-105 transition-transform border border-cyan-400/20 group-active:scale-95" style={{ background: 'linear-gradient(135deg, #2193b0 0%, #6dd5ed 100%)' }}>
+              <span className="material-symbols-outlined text-5xl text-white" style={{ fontVariationSettings: "'FILL' 1" }}>offline_pin</span>
+            </div>
+            <p className="text-sm font-bold text-white truncate">Offline Downloads</p>
+            <p className="text-xs text-cyan-300">{offlineTracks.length} cached</p>
           </div>
 
           {/* User playlists */}

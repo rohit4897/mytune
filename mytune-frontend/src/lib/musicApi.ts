@@ -1,0 +1,142 @@
+export interface Track {
+  id: string;
+  title: string;
+  artist: string;
+  cover_url: string;
+  preview_url: string;
+  lyrics?: string;
+  duration?: number;
+  source?: 'audius' | 'itunes' | 'custom';
+}
+
+const AUDIUS_BASE = 'https://api.audius.co/v1';
+const AUDIUS_APP = 'MyTune';
+const DEFAULT_COVER = './icon.png';
+
+function mapAudiusTrack(item: any): Track | null {
+  if (!item?.id || !item?.title || item?.is_streamable === false) return null;
+  const cover =
+    item.artwork?.['480x480'] ||
+    item.artwork?.['1000x1000'] ||
+    item.artwork?.['150x150'] ||
+    DEFAULT_COVER;
+
+  return {
+    id: `audius-${item.id}`,
+    title: String(item.title).trim(),
+    artist: String(item.user?.name || item.user?.handle || 'Independent Artist').trim(),
+    cover_url: cover,
+    preview_url: `${AUDIUS_BASE}/tracks/${encodeURIComponent(item.id)}/stream?app_name=${AUDIUS_APP}`,
+    duration: typeof item.duration === 'number' ? item.duration : undefined,
+    source: 'audius',
+  };
+}
+
+function mapITunesTrack(item: any): Track | null {
+  const id = String(item?.trackId || '');
+  const cover = item?.artworkUrl100?.replace('100x100bb', '600x600bb') || '';
+  const preview = item?.previewUrl || '';
+  if (!id || !cover || !preview) return null;
+
+  return {
+    id,
+    title: String(item.trackName || 'Unknown Track').trim(),
+    artist: String(item.artistName || 'Unknown Artist').trim(),
+    cover_url: cover,
+    preview_url: preview,
+    duration: typeof item.trackTimeMillis === 'number' ? Math.round(item.trackTimeMillis / 1000) : 30,
+    source: 'itunes',
+  };
+}
+
+function dedupeTracks(tracks: Track[]): Track[] {
+  const seen = new Set<string>();
+  const out: Track[] = [];
+  for (const t of tracks) {
+    if (!seen.has(t.id)) {
+      seen.add(t.id);
+      out.push(t);
+    }
+  }
+  return out;
+}
+
+export async function fetchAudiusTrending(genre?: string, limit = 20): Promise<Track[]> {
+  try {
+    const params = new URLSearchParams({
+      limit: String(limit),
+      app_name: AUDIUS_APP,
+    });
+    if (genre && genre !== 'Trending') {
+      params.set('genre', genre);
+    }
+    const res = await fetch(`${AUDIUS_BASE}/tracks/trending?${params.toString()}`, {
+      signal: AbortSignal.timeout(7000),
+    });
+    if (!res.ok) return [];
+    const json = await res.json();
+    const mapped = (json?.data || []).map(mapAudiusTrack).filter((t: Track | null): t is Track => Boolean(t));
+    return dedupeTracks(mapped);
+  } catch {
+    return [];
+  }
+}
+
+export async function searchAudiusTracks(query: string, limit = 20): Promise<Track[]> {
+  if (!query.trim()) return [];
+  try {
+    const params = new URLSearchParams({
+      query: query.trim(),
+      limit: String(limit),
+      app_name: AUDIUS_APP,
+    });
+    const res = await fetch(`${AUDIUS_BASE}/tracks/search?${params.toString()}`, {
+      signal: AbortSignal.timeout(7000),
+    });
+    if (!res.ok) return [];
+    const json = await res.json();
+    const mapped = (json?.data || []).map(mapAudiusTrack).filter((t: Track | null): t is Track => Boolean(t));
+    return dedupeTracks(mapped);
+  } catch {
+    return [];
+  }
+}
+
+export async function searchITunesTracks(query: string, limit = 20): Promise<Track[]> {
+  if (!query.trim()) return [];
+  try {
+    const res = await fetch(
+      `https://itunes.apple.com/search?term=${encodeURIComponent(query.trim())}&limit=${limit}&media=music`,
+      { signal: AbortSignal.timeout(7000) }
+    );
+    if (!res.ok) return [];
+    const data = await res.json();
+    const mapped = (data?.results || []).map(mapITunesTrack).filter((t: Track | null): t is Track => Boolean(t));
+    return dedupeTracks(mapped);
+  } catch {
+    return [];
+  }
+}
+
+export async function fetchDiscoverTracks(favoriteSinger: string): Promise<Track[]> {
+  const [singerAudius, trendingAudius] = await Promise.all([
+    searchAudiusTracks(favoriteSinger, 18),
+    fetchAudiusTrending(undefined, 20),
+  ]);
+
+  const fullLength = dedupeTracks([...singerAudius, ...trendingAudius]).sort(() => 0.5 - Math.random());
+  if (fullLength.length >= 10) {
+    return fullLength;
+  }
+
+  const itunesFallback = await searchITunesTracks(favoriteSinger || 'pop', 15);
+  return dedupeTracks([...fullLength, ...itunesFallback]);
+}
+
+export async function searchAllMusic(query: string): Promise<Track[]> {
+  const [audius, itunes] = await Promise.all([
+    searchAudiusTracks(query, 18),
+    searchITunesTracks(query, 15),
+  ]);
+  return dedupeTracks([...audius, ...itunes]);
+}

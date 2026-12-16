@@ -3,9 +3,17 @@ import toast from 'react-hot-toast';
 import { supabase } from '../lib/supabase';
 import { usePlayer, Track } from '../context/PlayerContext';
 import { downloadAndCacheTrack } from '../lib/offlineCache';
+import { fetchDiscoverTracks, searchAudiusTracks } from '../lib/musicApi';
+
+function formatDur(sec?: number) {
+  if (!sec || !Number.isFinite(sec)) return null;
+  const m = Math.floor(sec / 60);
+  const s = Math.floor(sec % 60).toString().padStart(2, '0');
+  return `${m}:${s}`;
+}
 
 export default function Discover() {
-  const { queue, currentTrack, loadQueue, playQueue, next, toggle, isPlaying, addToQueue, insertNext } = usePlayer();
+  const { queue, currentTrack, loadQueue, playQueue, next, toggle, isPlaying, insertNext } = usePlayer();
   const [loading, setLoading] = useState(true);
   const [likedTracks, setLikedTracks] = useState<Set<string>>(new Set());
   const scrollContainerRef = useRef<HTMLDivElement>(null);
@@ -17,7 +25,7 @@ export default function Discover() {
   useEffect(() => { queueRef.current = queue; }, [queue]);
   useEffect(() => { currentTrackRef.current = currentTrack; }, [currentTrack]);
 
-  // Fetch initial tracks & already-liked track IDs on mount
+  // Fetch initial full-length tracks & already-liked track IDs on mount
   useEffect(() => {
     const init = async () => {
       try {
@@ -33,12 +41,12 @@ export default function Discover() {
         }
         if (queueRef.current.length === 0) {
           const singer = user?.user_metadata?.favorite_singer || 'pop';
-          await fetchTracks(singer, 'replace');
-        } else {
-          setLoading(false);
+          const tracks = await fetchDiscoverTracks(singer);
+          if (tracks.length > 0) loadQueue(tracks);
         }
       } catch (err) {
         console.error('Discover init error', err);
+      } finally {
         setLoading(false);
       }
     };
@@ -46,45 +54,14 @@ export default function Discover() {
     init();
   }, []);
 
-  const fetchTracks = async (term: string, action: 'replace' | 'append' | 'insertNext' = 'append') => {
+  const fetchMoreArtistTracks = async (artist: string) => {
     try {
-      const url = `https://itunes.apple.com/search?term=${encodeURIComponent(term)}&limit=30&media=music`;
-      const res = await fetch(url);
-      const data = await res.json();
-
-      if (data?.results?.length > 0) {
-        const seen = new Set<string>();
-        const mapped: Track[] = [];
-        for (const t of data.results) {
-          const id = String(t.trackId);
-          const cover = t.artworkUrl100?.replace('100x100bb', '600x600bb') || '';
-          const preview = t.previewUrl || '';
-          if (id && cover && preview && !seen.has(id)) {
-            seen.add(id);
-            mapped.push({
-              id,
-              title: t.trackName,
-              artist: t.artistName,
-              cover_url: cover,
-              preview_url: preview,
-            });
-          }
-        }
-
-        const shuffled = [...mapped].sort(() => 0.5 - Math.random());
-
-        if (action === 'replace') {
-          loadQueue(shuffled);
-        } else if (action === 'insertNext') {
-          insertNext(shuffled);
-        } else {
-          shuffled.forEach(t => addToQueue(t));
-        }
+      const more = await searchAudiusTracks(artist, 10);
+      if (more.length > 0) {
+        insertNext(more);
       }
     } catch (err) {
-      console.error('Failed to fetch tracks', err);
-    } finally {
-      setLoading(false);
+      console.error('Failed to fetch related tracks', err);
     }
   };
 
@@ -152,7 +129,7 @@ export default function Discover() {
       });
       if (error) throw error;
       toast.success('Added to Liked Songs');
-      fetchTracks(track.artist, 'insertNext');
+      fetchMoreArtistTracks(track.artist);
     } catch (e: any) {
       setLikedTracks(prev => {
         const nextSet = new Set(prev);
@@ -239,6 +216,17 @@ export default function Discover() {
 
               {/* Left: Track info + controls */}
               <div className="flex-1 min-w-0 flex flex-col gap-2 pointer-events-auto">
+                <div className="flex items-center gap-2">
+                  <span className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full uppercase tracking-wider ${
+                    track.source === 'audius' || (track.duration && track.duration > 45)
+                      ? 'bg-[#D2EA7C]/20 text-[#D2EA7C] border border-[#D2EA7C]/30'
+                      : 'bg-white/15 text-white/75'
+                  }`}>
+                    {track.source === 'audius' || (track.duration && track.duration > 45)
+                      ? `FULL${formatDur(track.duration) ? ` • ${formatDur(track.duration)}` : ''}`
+                      : '30S PREVIEW'}
+                  </span>
+                </div>
                 <h2 className="text-xl sm:text-2xl font-black text-white leading-tight" style={{ textShadow: '0 2px 8px rgba(0,0,0,0.8)' }}>
                   {track.title}
                 </h2>

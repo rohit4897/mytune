@@ -1,32 +1,33 @@
 import { createContext, useContext, useState, useRef, useEffect, useCallback, ReactNode } from 'react';
 import toast from 'react-hot-toast';
 import { resolveAudioSource, type AudioResolution } from '../lib/offlineCache';
-import { fetchLyrics } from '../lib/lyricsService';
+import { fetchLyricsData, type LyricLine } from '../lib/lyricsService';
+import type { Track } from '../lib/musicApi';
 
-export interface Track {
-  id: string;
-  title: string;
-  artist: string;
-  cover_url: string;
-  preview_url: string;
-  lyrics?: string;
-}
+export type { Track };
 
 interface PlayerContextType {
   currentTrack: Track | null;
   queue: Track[];
+  queueIndex: number;
   isPlaying: boolean;
   progress: number;
   duration: number;
   repeatMode: 'off' | 'all' | 'one';
   isShuffle: boolean;
   lyrics: string | null;
+  syncedLyrics: LyricLine[] | null;
   lyricsLoading: boolean;
+  sleepTimerEndsAt: number | null;
+  sleepOnTrackEnd: boolean;
   playTrack: (track: Track) => void;
   playQueue: (tracks: Track[], startIndex?: number) => void;
   loadQueue: (tracks: Track[], startIndex?: number) => void;
   addToQueue: (track: Track) => void;
   insertNext: (tracks: Track[]) => void;
+  jumpToQueueIndex: (index: number) => void;
+  removeFromQueue: (index: number) => void;
+  setSleepTimer: (mode: number | 'track_end' | null) => void;
   pause: () => void;
   resume: () => void;
   toggle: () => void;
@@ -66,13 +67,17 @@ function notifyNativeAudio(action: 'play' | 'stop', track?: Track, url?: string)
 export function PlayerProvider({ children }: { children: ReactNode }) {
   const [currentTrack, setCurrentTrack] = useState<Track | null>(null);
   const [queue, setQueue] = useState<Track[]>([]);
+  const [queueIndex, setQueueIndex] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const [progress, setProgress] = useState(0);
   const [duration, setDuration] = useState(0);
   const [repeatMode, setRepeatMode] = useState<'off' | 'all' | 'one'>('all');
   const [isShuffle, setIsShuffle] = useState(false);
   const [lyrics, setLyrics] = useState<string | null>(null);
+  const [syncedLyrics, setSyncedLyrics] = useState<LyricLine[] | null>(null);
   const [lyricsLoading, setLyricsLoading] = useState(false);
+  const [sleepTimerEndsAt, setSleepTimerEndsAt] = useState<number | null>(null);
+  const [sleepOnTrackEnd, setSleepOnTrackEnd] = useState(false);
 
   // Refs for synchronous, StrictMode-safe state reads inside event handlers & callbacks
   const queueRef = useRef<Track[]>([]);
@@ -81,6 +86,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const currentTrackRef = useRef<Track | null>(null);
   const repeatModeRef = useRef<'off' | 'all' | 'one'>('all');
   const isShuffleRef = useRef(false);
+  const sleepOnTrackEndRef = useRef(false);
+  const sleepTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const playPromiseRef = useRef<Promise<void> | null>(null);
@@ -105,6 +112,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     queueIndexRef.current = nextIndex;
     currentTrackRef.current = nextTrack;
     setQueue(nextQueue);
+    setQueueIndex(nextIndex);
     setCurrentTrack(nextTrack);
   }, []);
 
@@ -161,6 +169,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     document.addEventListener('click', onInteraction);
 
     return () => {
+      if (sleepTimeoutRef.current) clearTimeout(sleepTimeoutRef.current);
       cancelRamp();
       wakeLock?.release().catch(() => {});
       document.removeEventListener('visibilitychange', reacquire);
@@ -425,6 +434,70 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     setRepeatMode(nextMode);
   }, []);
 
+  const jumpToQueueIndex = useCallback((index: number) => {
+    const q = queueRef.current;
+    if (index < 0 || index >= q.length) return;
+    const track = q[index];
+    syncQueue(q, originalQueueRef.current, index, track);
+    loadAndPlay(track);
+  }, [loadAndPlay, syncQueue]);
+
+  const removeFromQueue = useCallback((index: number) => {
+    const q = queueRef.current;
+    if (index < 0 || index >= q.length) return;
+    const removed = q[index];
+    const nextQueue = q.filter((_, i) => i !== index);
+    const nextOriginal = originalQueueRef.current.filter(t => t.id !== removed.id);
+    const curIdx = queueIndexRef.current;
+
+    if (nextQueue.length === 0) {
+      pause();
+      syncQueue([], [], 0, null);
+      return;
+    }
+
+    if (index === curIdx) {
+      const nextIdx = Math.min(index, nextQueue.length - 1);
+      const nextTrack = nextQueue[nextIdx];
+      syncQueue(nextQueue, nextOriginal, nextIdx, nextTrack);
+      loadAndPlay(nextTrack);
+    } else {
+      const adjustedIdx = index < curIdx ? curIdx - 1 : curIdx;
+      syncQueue(nextQueue, nextOriginal, adjustedIdx, currentTrackRef.current);
+    }
+  }, [loadAndPlay, pause, syncQueue]);
+
+  const setSleepTimer = useCallback((mode: number | 'track_end' | null) => {
+    if (sleepTimeoutRef.current) {
+      clearTimeout(sleepTimeoutRef.current);
+      sleepTimeoutRef.current = null;
+    }
+    sleepOnTrackEndRef.current = false;
+    setSleepOnTrackEnd(false);
+    setSleepTimerEndsAt(null);
+
+    if (mode === null) {
+      toast('Sleep timer off');
+      return;
+    }
+    if (mode === 'track_end') {
+      sleepOnTrackEndRef.current = true;
+      setSleepOnTrackEnd(true);
+      toast.success('Music will pause after this track');
+      return;
+    }
+
+    const ms = mode * 60 * 1000;
+    setSleepTimerEndsAt(Date.now() + ms);
+    sleepTimeoutRef.current = setTimeout(() => {
+      sleepTimeoutRef.current = null;
+      setSleepTimerEndsAt(null);
+      pause();
+      toast('Sleep timer ended — sweet dreams 🌙');
+    }, ms);
+    toast.success(`Sleep timer set for ${mode} min 🌙`);
+  }, [pause]);
+
   const toggleShuffle = useCallback(() => {
     const nextShuffle = !isShuffleRef.current;
     isShuffleRef.current = nextShuffle;
@@ -495,6 +568,13 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     };
 
     const handleEnded = () => {
+      if (sleepOnTrackEndRef.current) {
+        sleepOnTrackEndRef.current = false;
+        setSleepOnTrackEnd(false);
+        pauseRef.current();
+        toast('Sleep timer paused after track 🌙');
+        return;
+      }
       if (repeatModeRef.current === 'one') {
         audio.currentTime = 0;
         audio.play().catch(console.error);
@@ -555,21 +635,27 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!currentTrack) {
       setLyrics(null);
+      setSyncedLyrics(null);
       setLyricsLoading(false);
       return;
     }
     if (currentTrack.lyrics) {
       setLyrics(currentTrack.lyrics);
+      setSyncedLyrics(null);
       setLyricsLoading(false);
       return;
     }
 
     let cancelled = false;
     setLyrics(null);
+    setSyncedLyrics(null);
     setLyricsLoading(true);
-    fetchLyrics(currentTrack.artist, currentTrack.title)
-      .then((text) => {
-        if (!cancelled) setLyrics(text);
+    fetchLyricsData(currentTrack.artist, currentTrack.title)
+      .then((res) => {
+        if (!cancelled) {
+          setLyrics(res.plain);
+          setSyncedLyrics(res.synced);
+        }
       })
       .finally(() => {
         if (!cancelled) setLyricsLoading(false);
@@ -607,18 +693,25 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       value={{
         currentTrack,
         queue,
+        queueIndex,
         isPlaying,
         progress,
         duration,
         repeatMode,
         isShuffle,
         lyrics,
+        syncedLyrics,
         lyricsLoading,
+        sleepTimerEndsAt,
+        sleepOnTrackEnd,
         playTrack,
         playQueue,
         loadQueue,
         addToQueue,
         insertNext,
+        jumpToQueueIndex,
+        removeFromQueue,
+        setSleepTimer,
         pause,
         resume,
         toggle,

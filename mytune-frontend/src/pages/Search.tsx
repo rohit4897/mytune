@@ -3,28 +3,15 @@ import toast from 'react-hot-toast';
 import { supabase } from '../lib/supabase';
 import { usePlayer, Track } from '../context/PlayerContext';
 import AddToPlaylistModal from '../components/AddToPlaylistModal';
+import { fetchAudiusTrending, searchAllMusic } from '../lib/musicApi';
 
-const GENRES = ['Pop', 'Hip Hop', 'Rock', 'Electronic', 'R&B', 'Alternative'];
+const GENRES = ['Trending', 'Pop', 'Hip-Hop/Rap', 'Electronic', 'R&B/Soul', 'Lo-Fi', 'Rock'];
 
-function mapITunesResults(results: any[]): Track[] {
-  const seen = new Set<string>();
-  const mapped: Track[] = [];
-  for (const t of results || []) {
-    const id = String(t.trackId);
-    const cover_url = t.artworkUrl100 ? t.artworkUrl100.replace('100x100bb', '600x600bb') : '';
-    const preview_url = t.previewUrl || '';
-    if (id && cover_url && preview_url && !seen.has(id)) {
-      seen.add(id);
-      mapped.push({
-        id,
-        title: t.trackName,
-        artist: t.artistName,
-        cover_url,
-        preview_url,
-      });
-    }
-  }
-  return mapped;
+function formatDuration(sec?: number) {
+  if (!sec || !Number.isFinite(sec)) return null;
+  const m = Math.floor(sec / 60);
+  const s = Math.floor(sec % 60).toString().padStart(2, '0');
+  return `${m}:${s}`;
 }
 
 export default function Search() {
@@ -39,7 +26,7 @@ export default function Search() {
   const [modalOpen, setModalOpen] = useState(false);
   const [selectedTrack, setSelectedTrack] = useState<Track | null>(null);
 
-  // Load liked tracks & initial genres from iTunes API
+  // Load liked tracks & full-length Audius genre shelves
   useEffect(() => {
     supabase.auth.getUser().then(async ({ data: { user } }) => {
       if (!user) return;
@@ -48,17 +35,12 @@ export default function Search() {
     });
 
     GENRES.forEach(async (genre) => {
-      try {
-        const res = await fetch(`https://itunes.apple.com/search?term=${encodeURIComponent(genre)}&limit=15&media=music`);
-        const data = await res.json();
-        setGenreTracks(prev => ({ ...prev, [genre]: mapITunesResults(data?.results) }));
-      } catch (e) {
-        console.error(`Error fetching genre ${genre}`, e);
-      }
+      const tracks = await fetchAudiusTrending(genre, 15);
+      setGenreTracks(prev => ({ ...prev, [genre]: tracks }));
     });
   }, []);
 
-  // Handle Search
+  // Handle Search (Audius full-length + iTunes catalog)
   useEffect(() => {
     if (!query.trim()) {
       setSearchResults([]);
@@ -66,28 +48,22 @@ export default function Search() {
       return;
     }
 
-    const controller = new AbortController();
+    let cancelled = false;
     const timeoutId = setTimeout(async () => {
       setIsSearching(true);
       try {
-        const res = await fetch(
-          `https://itunes.apple.com/search?term=${encodeURIComponent(query)}&limit=25&media=music`,
-          { signal: controller.signal }
-        );
-        const data = await res.json();
-        setSearchResults(mapITunesResults(data?.results));
-      } catch (e: any) {
-        if (e?.name !== 'AbortError') {
-          console.error('Search failed', e);
-        }
+        const results = await searchAllMusic(query);
+        if (!cancelled) setSearchResults(results);
+      } catch (e) {
+        console.error('Search failed', e);
       } finally {
-        setIsSearching(false);
+        if (!cancelled) setIsSearching(false);
       }
-    }, 450);
+    }, 400);
 
     return () => {
+      cancelled = true;
       clearTimeout(timeoutId);
-      controller.abort();
     };
   }, [query]);
 
@@ -158,6 +134,15 @@ export default function Search() {
               </div>
             )}
           </div>
+
+          {/* Duration / Full badge */}
+          {track.duration && (
+            <span className={`absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded text-[10px] font-extrabold backdrop-blur-md ${
+              track.source === 'audius' || track.duration > 45 ? 'bg-[#D2EA7C] text-black' : 'bg-black/70 text-white/80'
+            }`}>
+              {formatDuration(track.duration)}
+            </span>
+          )}
 
           {/* Action Buttons Overlay — visible on touch devices, hover-revealed on desktop */}
           <div className="absolute top-1.5 right-1.5 flex flex-col gap-1 opacity-100 md:opacity-0 md:group-hover:opacity-100 transition-opacity">
@@ -237,7 +222,16 @@ export default function Search() {
                     </div>
                     <div className="flex-1 min-w-0">
                       <p className={`text-sm font-bold truncate ${isCurrent ? 'text-[#D2EA7C]' : 'text-white group-hover:text-[#D2EA7C] transition-colors'}`}>{track.title}</p>
-                      <p className="text-xs text-white/50 truncate">{track.artist}</p>
+                      <div className="flex items-center gap-1.5">
+                        <p className="text-xs text-white/50 truncate">{track.artist}</p>
+                        {track.duration && (
+                          <span className={`text-[10px] font-bold px-1.5 rounded flex-shrink-0 ${
+                            track.source === 'audius' || track.duration > 45 ? 'bg-[#D2EA7C]/20 text-[#D2EA7C]' : 'bg-white/10 text-white/50'
+                          }`}>
+                            {track.source === 'audius' || track.duration > 45 ? formatDuration(track.duration) : '30s'}
+                          </span>
+                        )}
+                      </div>
                     </div>
                     <div className="flex items-center opacity-100 md:opacity-0 md:group-hover:opacity-100 transition-opacity">
                       <button

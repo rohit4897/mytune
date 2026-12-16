@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef, useMemo } from 'react';
 import hotToast from 'react-hot-toast';
 import { usePlayer } from '../context/PlayerContext';
 import type { Track } from '../context/PlayerContext';
@@ -6,13 +6,41 @@ import { supabase } from '../lib/supabase';
 import { downloadAndCacheTrack } from '../lib/offlineCache';
 
 export default function GlobalPlayer() {
-  const { currentTrack, isPlaying, progress, duration, toggle, next, prev, seek, isShuffle, toggleShuffle, repeatMode, toggleRepeatMode, lyrics, lyricsLoading } = usePlayer();
+  const {
+    currentTrack,
+    queue,
+    queueIndex,
+    isPlaying,
+    progress,
+    duration,
+    toggle,
+    next,
+    prev,
+    seek,
+    isShuffle,
+    toggleShuffle,
+    repeatMode,
+    toggleRepeatMode,
+    lyrics,
+    syncedLyrics,
+    lyricsLoading,
+    sleepTimerEndsAt,
+    sleepOnTrackEnd,
+    setSleepTimer,
+    jumpToQueueIndex,
+    removeFromQueue,
+  } = usePlayer();
+
   const [showPlaylistMenu, setShowPlaylistMenu] = useState(false);
   const [pendingTrack, setPendingTrack] = useState<Track | null>(null);
   const [userPlaylists, setUserPlaylists] = useState<any[]>([]);
   const [showNowPlaying, setShowNowPlaying] = useState(false);
   const [closing, setClosing] = useState(false);
   const [downloading, setDownloading] = useState(false);
+  const [panelTab, setPanelTab] = useState<'lyrics' | 'queue'>('lyrics');
+  const [showSleepMenu, setShowSleepMenu] = useState(false);
+  const [sleepNow, setSleepNow] = useState(Date.now());
+  const activeLyricRef = useRef<HTMLButtonElement | null>(null);
 
   const loadPlaylists = async () => {
     const { data: { user } } = await supabase.auth.getUser();
@@ -35,6 +63,29 @@ export default function GlobalPlayer() {
     window.addEventListener('mytune:add-to-playlist', handler);
     return () => window.removeEventListener('mytune:add-to-playlist', handler);
   }, []);
+
+  useEffect(() => {
+    if (!sleepTimerEndsAt) return;
+    setSleepNow(Date.now());
+    const id = setInterval(() => setSleepNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [sleepTimerEndsAt]);
+
+  const activeLyricIndex = useMemo(() => {
+    if (!syncedLyrics || syncedLyrics.length === 0) return -1;
+    let active = -1;
+    for (let i = 0; i < syncedLyrics.length; i++) {
+      if (progress >= syncedLyrics[i].time - 0.15) active = i;
+      else break;
+    }
+    return active;
+  }, [syncedLyrics, progress]);
+
+  useEffect(() => {
+    if (showNowPlaying && panelTab === 'lyrics' && activeLyricRef.current) {
+      activeLyricRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, [activeLyricIndex, showNowPlaying, panelTab]);
 
   const addToPlaylist = async (playlistId: string) => {
     const { data: { user } } = await supabase.auth.getUser();
@@ -79,6 +130,7 @@ export default function GlobalPlayer() {
 
   const closeNowPlaying = () => {
     setClosing(true);
+    setShowSleepMenu(false);
     setTimeout(() => { setShowNowPlaying(false); setClosing(false); }, 280);
   };
 
@@ -86,6 +138,15 @@ export default function GlobalPlayer() {
 
   const pct = duration > 0 ? Math.min(100, Math.max(0, (progress / duration) * 100)) : 0;
   const fmt = (t: number) => !Number.isFinite(t) || t < 0 ? '0:00' : `${Math.floor(t / 60)}:${Math.floor(t % 60).toString().padStart(2, '0')}`;
+  const isFullTrack =
+    currentTrack.source === 'audius' ||
+    currentTrack.source === 'custom' ||
+    currentTrack.id.startsWith('audius-') ||
+    currentTrack.id.startsWith('custom-') ||
+    duration > 45;
+
+  const sleepRemainingSec = sleepTimerEndsAt ? Math.max(0, Math.ceil((sleepTimerEndsAt - sleepNow) / 1000)) : 0;
+  const sleepActive = Boolean(sleepTimerEndsAt || sleepOnTrackEnd);
 
   return (
     <>
@@ -133,6 +194,61 @@ export default function GlobalPlayer() {
         </div>
       )}
 
+      {/* Sleep Timer bottom sheet */}
+      {showSleepMenu && (
+        <div className="fixed inset-0 z-[260] flex items-end" onClick={() => setShowSleepMenu(false)}>
+          <div className="absolute inset-0 bg-black/60 backdrop-blur-md" />
+          <div
+            className="relative w-full max-w-lg mx-auto rounded-t-3xl p-6 flex flex-col gap-3 z-10"
+            style={{
+              background: 'rgba(16, 14, 24, 0.95)',
+              backdropFilter: 'blur(32px) saturate(180%)',
+              border: '1px solid rgba(255,255,255,0.1)',
+              borderBottom: 'none',
+            }}
+            onClick={e => e.stopPropagation()}
+          >
+            <div className="w-10 h-1 bg-white/20 rounded-full mx-auto -mt-1 mb-1" />
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-black text-white flex items-center gap-2">
+                <span className="material-symbols-outlined text-[#D2EA7C]">bedtime</span>
+                Sleep Timer
+              </h3>
+              {sleepActive && (
+                <span className="text-xs font-bold text-[#D2EA7C]">
+                  {sleepOnTrackEnd ? 'End of track' : fmt(sleepRemainingSec)}
+                </span>
+              )}
+            </div>
+            <div className="grid grid-cols-2 gap-2.5 mt-1">
+              {[15, 30, 45, 60].map(mins => (
+                <button
+                  key={mins}
+                  onClick={() => { setSleepTimer(mins); setShowSleepMenu(false); }}
+                  className="py-3 rounded-2xl glass-card text-white font-bold text-sm hover:border-[#D2EA7C]/50 active:scale-95 transition-all"
+                >
+                  {mins} minutes
+                </button>
+              ))}
+              <button
+                onClick={() => { setSleepTimer('track_end'); setShowSleepMenu(false); }}
+                className="py-3 rounded-2xl glass-card text-white font-bold text-sm hover:border-[#D2EA7C]/50 active:scale-95 transition-all col-span-2"
+              >
+                End of current track
+              </button>
+              {sleepActive && (
+                <button
+                  onClick={() => { setSleepTimer(null); setShowSleepMenu(false); }}
+                  className="py-3 rounded-2xl bg-red-500/15 border border-red-500/30 text-red-300 font-bold text-sm col-span-2"
+                >
+                  Turn Off Sleep Timer
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* ── Full-Screen Now Playing Modal ───────────────────────── */}
       {showNowPlaying && (
         <div
@@ -161,22 +277,36 @@ export default function GlobalPlayer() {
               <button onClick={closeNowPlaying} className="w-10 h-10 flex items-center justify-center rounded-full" style={{ background: 'rgba(255,255,255,0.08)' }}>
                 <span className="material-symbols-outlined text-white text-xl">keyboard_arrow_down</span>
               </button>
-              <div className="flex flex-col items-center">
+              <div className="flex flex-col items-center gap-0.5">
                 <span className="text-white/40 text-[10px] font-bold uppercase tracking-widest">Now Playing</span>
+                <span className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${isFullTrack ? 'bg-[#D2EA7C]/20 text-[#D2EA7C]' : 'bg-white/10 text-white/60'}`}>
+                  {isFullTrack ? 'FULL TRACK' : '30S PREVIEW'}
+                </span>
               </div>
-              <button
-                onClick={() => { setPendingTrack(currentTrack); loadPlaylists(); setShowPlaylistMenu(true); }}
-                className="w-10 h-10 flex items-center justify-center rounded-full"
-                style={{ background: 'rgba(255,255,255,0.08)' }}
-              >
-                <span className="material-symbols-outlined text-white text-xl" style={{ fontVariationSettings: "'FILL' 0" }}>playlist_add</span>
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => setShowSleepMenu(true)}
+                  className={`w-10 h-10 flex items-center justify-center rounded-full relative ${sleepActive ? 'text-[#D2EA7C]' : 'text-white'}`}
+                  style={{ background: sleepActive ? 'rgba(210,234,124,0.18)' : 'rgba(255,255,255,0.08)' }}
+                  title="Sleep Timer"
+                >
+                  <span className="material-symbols-outlined text-xl">bedtime</span>
+                </button>
+                <button
+                  onClick={() => { setPendingTrack(currentTrack); loadPlaylists(); setShowPlaylistMenu(true); }}
+                  className="w-10 h-10 flex items-center justify-center rounded-full"
+                  style={{ background: 'rgba(255,255,255,0.08)' }}
+                  title="Add to playlist"
+                >
+                  <span className="material-symbols-outlined text-white text-xl" style={{ fontVariationSettings: "'FILL' 0" }}>playlist_add</span>
+                </button>
+              </div>
             </div>
 
             {/* Album art */}
-            <div className="flex justify-center mb-5 sm:mb-7 flex-shrink-0">
+            <div className="flex justify-center mb-4 sm:mb-6 flex-shrink-0">
               <div
-                className="w-44 h-44 sm:w-64 sm:h-64 rounded-3xl overflow-hidden shadow-2xl"
+                className="w-40 h-40 sm:w-56 sm:h-56 rounded-3xl overflow-hidden shadow-2xl"
                 style={{ boxShadow: '0 24px 80px rgba(0,0,0,0.6), 0 0 0 1px rgba(255,255,255,0.08)' }}
               >
                 <img
@@ -188,7 +318,7 @@ export default function GlobalPlayer() {
             </div>
 
             {/* Track info */}
-            <div className="flex items-start justify-between mb-4 sm:mb-5 flex-shrink-0">
+            <div className="flex items-start justify-between mb-3 sm:mb-4 flex-shrink-0">
               <div className="flex-1 min-w-0">
                 <h2 className="text-white text-xl sm:text-2xl font-black leading-tight truncate">{currentTrack.title}</h2>
                 <p className="text-white/50 text-sm sm:text-base font-semibold truncate mt-0.5">{currentTrack.artist}</p>
@@ -231,7 +361,7 @@ export default function GlobalPlayer() {
             </div>
 
             {/* Main controls */}
-            <div className="flex items-center justify-between mt-1 mb-4 sm:mb-6 flex-shrink-0">
+            <div className="flex items-center justify-between mt-1 mb-4 flex-shrink-0">
               <button onClick={toggleShuffle} className={`p-2 transition-colors ${isShuffle ? 'text-[#D2EA7C]' : 'text-white/40'}`}>
                 <span className="material-symbols-outlined text-2xl">shuffle</span>
               </button>
@@ -261,26 +391,93 @@ export default function GlobalPlayer() {
               </button>
             </div>
 
-            {/* Lyrics / Caption section */}
+            {/* Lyrics / Up Next Panel */}
             <div
-              className="flex-1 rounded-2xl overflow-hidden flex flex-col min-h-[120px]"
+              className="flex-1 rounded-2xl overflow-hidden flex flex-col min-h-[130px]"
               style={{
                 background: 'rgba(255,255,255,0.05)',
                 border: '1px solid rgba(255,255,255,0.08)',
               }}
             >
-              <div className="px-4 pt-3 pb-2 flex items-center gap-2 border-b border-white/5">
-                <span className="material-symbols-outlined text-[#D2EA7C] text-base" style={{ fontVariationSettings: "'FILL' 1" }}>lyrics</span>
-                <span className="text-white/70 text-xs font-bold uppercase tracking-widest">Lyrics</span>
-                {lyricsLoading && (
+              <div className="px-3 pt-2.5 pb-2 flex items-center gap-2 border-b border-white/5">
+                <button
+                  onClick={() => setPanelTab('lyrics')}
+                  className={`flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider transition-colors ${panelTab === 'lyrics' ? 'bg-[#D2EA7C] text-black' : 'text-white/50 hover:text-white'}`}
+                >
+                  <span className="material-symbols-outlined text-sm" style={{ fontVariationSettings: "'FILL' 1" }}>lyrics</span>
+                  Lyrics
+                </button>
+                <button
+                  onClick={() => setPanelTab('queue')}
+                  className={`flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider transition-colors ${panelTab === 'queue' ? 'bg-[#D2EA7C] text-black' : 'text-white/50 hover:text-white'}`}
+                >
+                  <span className="material-symbols-outlined text-sm" style={{ fontVariationSettings: "'FILL' 1" }}>queue_music</span>
+                  Up Next ({queue.length})
+                </button>
+                {lyricsLoading && panelTab === 'lyrics' && (
                   <div className="w-3 h-3 border-2 border-[#D2EA7C] border-t-transparent rounded-full animate-spin ml-auto" />
                 )}
               </div>
+
               <div className="flex-1 overflow-y-auto inner-scroll px-4 py-3">
-                {lyricsLoading ? (
+                {panelTab === 'queue' ? (
+                  queue.length === 0 ? (
+                    <p className="text-white/30 text-sm text-center py-6">Queue is empty</p>
+                  ) : (
+                    <div className="flex flex-col gap-1.5">
+                      {queue.map((qTrack, idx) => {
+                        const isCur = idx === queueIndex;
+                        return (
+                          <div
+                            key={`${qTrack.id}-${idx}`}
+                            onClick={() => jumpToQueueIndex(idx)}
+                            className={`flex items-center gap-3 p-2 rounded-xl cursor-pointer transition-colors ${isCur ? 'bg-[#D2EA7C]/15' : 'hover:bg-white/5'}`}
+                          >
+                            <img src={qTrack.cover_url} alt="" className="w-10 h-10 rounded-lg object-cover flex-shrink-0" />
+                            <div className="flex-1 min-w-0">
+                              <p className={`text-sm font-bold truncate ${isCur ? 'text-[#D2EA7C]' : 'text-white'}`}>{qTrack.title}</p>
+                              <p className="text-xs text-white/45 truncate">{qTrack.artist}</p>
+                            </div>
+                            {queue.length > 1 && (
+                              <button
+                                onClick={(e) => { e.stopPropagation(); removeFromQueue(idx); }}
+                                className="p-1 text-white/30 hover:text-red-400"
+                                title="Remove from queue"
+                              >
+                                <span className="material-symbols-outlined text-base">close</span>
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )
+                ) : lyricsLoading ? (
                   <div className="h-full flex flex-col items-center justify-center gap-2 py-4">
                     <div className="w-6 h-6 border-2 border-[#D2EA7C] border-t-transparent rounded-full animate-spin" />
                     <p className="text-white/30 text-xs font-semibold">Fetching lyrics…</p>
+                  </div>
+                ) : syncedLyrics ? (
+                  <div className="flex flex-col gap-2 py-1">
+                    {syncedLyrics.map((line, i) => {
+                      const isActive = i === activeLyricIndex;
+                      return (
+                        <button
+                          key={`${line.time}-${i}`}
+                          ref={isActive ? activeLyricRef : null}
+                          onClick={() => seek(line.time)}
+                          className={`text-left transition-all duration-200 leading-relaxed ${
+                            isActive
+                              ? 'text-[#D2EA7C] font-extrabold text-base scale-[1.01]'
+                              : i < activeLyricIndex
+                                ? 'text-white/35 text-sm font-medium'
+                                : 'text-white/65 text-sm font-medium hover:text-white'
+                          }`}
+                        >
+                          {line.text}
+                        </button>
+                      );
+                    })}
                   </div>
                 ) : lyrics ? (
                   <p className="text-white/85 text-sm leading-7 font-medium whitespace-pre-wrap">{lyrics}</p>

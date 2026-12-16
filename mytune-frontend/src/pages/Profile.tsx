@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import toast from 'react-hot-toast';
 import { supabase } from '../lib/supabase';
 import type { Session } from '@supabase/supabase-js';
+import { getCustomApiBase, setCustomApiBase } from '../lib/offlineCache';
 
 const BRAND_GRAD = 'linear-gradient(135deg, #D2EA7C 0%, #D2EA7C 50%, #D2EA7C 100%)';
 
@@ -26,6 +27,7 @@ export default function Profile({ session }: { session?: Session | null }) {
   });
   const [saveLoading, setSaveLoading] = useState(false);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
+  const [serverUrl, setServerUrl] = useState(() => getCustomApiBase());
 
   useEffect(() => {
     if (user) {
@@ -239,8 +241,35 @@ export default function Profile({ session }: { session?: Session | null }) {
           )}
         </div>
 
-        {/* Security and Policy Section */}
-        <div className="relative z-10 w-full max-w-md px-4 pb-32">
+        {/* Personal Stream Server & Security Section */}
+        <div className="relative z-10 w-full max-w-md px-4 pb-32 flex flex-col gap-4">
+          <div className="bg-[#1e1b24] border border-white/5 rounded-2xl p-6">
+            <h2 className="text-lg font-black text-white mb-2 flex items-center gap-2">
+              <span className="material-symbols-outlined text-[#D2EA7C]">dns</span>
+              Personal Stream Server
+            </h2>
+            <p className="text-xs text-white/50 mb-3 leading-relaxed">
+              Optional: If you run <code className="text-[#D2EA7C]">mytune-node-backend</code> on your own PC/network, paste its URL (e.g. <code className="text-white/70">http://localhost:3001</code>) to resolve full streams from your own IP.
+            </p>
+            <div className="flex gap-2">
+              <input
+                value={serverUrl}
+                onChange={(e) => setServerUrl(e.target.value)}
+                placeholder="http://localhost:3001"
+                className="flex-1 bg-transparent border border-white/10 rounded-xl px-3 py-2 text-sm text-white placeholder-white/25"
+              />
+              <button
+                onClick={() => {
+                  setCustomApiBase(serverUrl);
+                  toast.success(serverUrl.trim() ? 'Stream server saved!' : 'Reset to default');
+                }}
+                className="px-4 py-2 rounded-xl bg-[#D2EA7C] text-[#16141a] text-sm font-bold hover:opacity-90"
+              >
+                Save
+              </button>
+            </div>
+          </div>
+
           <div className="bg-[#1e1b24] border border-white/5 rounded-2xl p-6">
             <h2 className="text-lg font-black text-white mb-4 flex items-center gap-2">
               <span className="material-symbols-outlined text-[#D2EA7C]">shield_person</span>
