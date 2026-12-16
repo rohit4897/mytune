@@ -1,8 +1,10 @@
 import { useState, useEffect, useRef } from 'react';
+import { useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { supabase } from '../lib/supabase';
 import { usePlayer, Track } from '../context/PlayerContext';
 import { listOfflineTracks, removeOfflineTrack } from '../lib/offlineCache';
+import { buildSharedPlaylistUrl } from '../lib/shareUtils';
 
 // ─── Preset gradient covers ────────────────────────────────────────────────
 const GRADIENT_PRESETS = [
@@ -287,6 +289,7 @@ export default function Library() {
   const [showEditCover, setShowEditCover] = useState(false);
 
   const { currentTrack, playQueue } = usePlayer();
+  const navigate = useNavigate();
 
   useEffect(() => { fetchData(); }, []);
 
@@ -418,6 +421,54 @@ export default function Library() {
     }
   };
 
+  const shareSelectedPlaylist = async () => {
+    if (!selectedPlaylist || playlistTracks.length === 0) {
+      toast('Add some songs first before sharing!');
+      return;
+    }
+    const { data: { user } } = await supabase.auth.getUser();
+    const sharedBy =
+      user?.user_metadata?.username ||
+      user?.user_metadata?.full_name ||
+      user?.email?.split('@')[0] ||
+      'friend';
+
+    const tracks: Track[] = playlistTracks.map(t => ({
+      id: t.track_id || t.id,
+      title: t.title,
+      artist: t.artist,
+      cover_url: t.cover_url,
+      preview_url: t.preview_url || '',
+      duration: t.duration,
+      source: t.source,
+    }));
+
+    const url = buildSharedPlaylistUrl({
+      name: selectedPlaylist.name,
+      cover: selectedPlaylist.cover,
+      sharedBy,
+      tracks,
+    });
+
+    try {
+      if (navigator.share) {
+        await navigator.share({
+          title: `${selectedPlaylist.name} — MyTune`,
+          text: `Check out my "${selectedPlaylist.name}" playlist on MyTune 🎧`,
+          url,
+        });
+      } else {
+        await navigator.clipboard.writeText(url);
+        toast.success('Playlist link copied! Send it to friends 💜');
+      }
+    } catch (err: any) {
+      if (err?.name !== 'AbortError') {
+        await navigator.clipboard?.writeText(url).catch(() => {});
+        toast.success('Playlist link copied!');
+      }
+    }
+  };
+
   const deletePlaylist = async () => {
     if (!selectedPlaylist || selectedPlaylist.id === 'liked') return;
     if (!window.confirm(`Delete "${selectedPlaylist.name}"?`)) return;
@@ -481,6 +532,16 @@ export default function Library() {
               <p className="text-white/60 text-sm mt-1">{playlistTracks.length} tracks</p>
             </div>
             <div className="flex items-center gap-2">
+              {/* Share with Friends */}
+              {playlistTracks.length > 0 && selectedPlaylist.id !== 'offline' && (
+                <button
+                  onClick={shareSelectedPlaylist}
+                  className="w-9 h-9 rounded-full bg-black/40 backdrop-blur border border-white/20 flex items-center justify-center active:scale-90 transition-transform"
+                  title="Share Playlist with Friends"
+                >
+                  <span className="material-symbols-outlined text-[#D2EA7C] text-lg">share</span>
+                </button>
+              )}
               {/* Edit cover button */}
               {selectedPlaylist.id !== 'liked' && selectedPlaylist.id !== 'offline' && (
                 <button
@@ -609,15 +670,24 @@ export default function Library() {
 
       {/* Playlists */}
       <section className="flex flex-col gap-4">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <h2 className="text-lg font-bold text-white">Playlists</h2>
-          <button
-            onClick={() => setIsCreating(!isCreating)}
-            className="flex items-center gap-1 text-sm text-[#D2EA7C] font-bold bg-[#D2EA7C]/10 px-3 py-1.5 rounded-full hover:bg-[#D2EA7C]/20 transition-colors"
-          >
-            <span className="material-symbols-outlined text-[18px]">add</span>
-            New
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => navigate('/create')}
+              className="flex items-center gap-1 text-xs text-white/80 font-bold bg-white/10 px-3 py-1.5 rounded-full hover:bg-white/15 transition-colors"
+            >
+              <span className="material-symbols-outlined text-[16px]">upload_file</span>
+              Upload / Insta
+            </button>
+            <button
+              onClick={() => setIsCreating(!isCreating)}
+              className="flex items-center gap-1 text-sm text-[#D2EA7C] font-bold bg-[#D2EA7C]/10 px-3 py-1.5 rounded-full hover:bg-[#D2EA7C]/20 transition-colors"
+            >
+              <span className="material-symbols-outlined text-[18px]">add</span>
+              New
+            </button>
+          </div>
         </div>
 
         {/* Create playlist form */}

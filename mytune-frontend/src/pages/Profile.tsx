@@ -1,8 +1,9 @@
 import React, { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { supabase } from '../lib/supabase';
 import type { Session } from '@supabase/supabase-js';
-import { getCustomApiBase, setCustomApiBase } from '../lib/offlineCache';
+import { listOfflineTracks } from '../lib/offlineCache';
 
 const BRAND_GRAD = 'linear-gradient(135deg, #D2EA7C 0%, #D2EA7C 50%, #D2EA7C 100%)';
 
@@ -27,11 +28,23 @@ export default function Profile({ session }: { session?: Session | null }) {
   });
   const [saveLoading, setSaveLoading] = useState(false);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
-  const [serverUrl, setServerUrl] = useState(() => getCustomApiBase());
+  const [stats, setStats] = useState({ liked: 0, playlists: 0, offline: 0 });
+  const navigate = useNavigate();
 
   useEffect(() => {
     if (user) {
       fetchProfile();
+      Promise.all([
+        supabase.from('library').select('id', { count: 'exact', head: true }).eq('user_id', user.id),
+        supabase.from('playlists').select('id', { count: 'exact', head: true }).eq('user_id', user.id),
+        listOfflineTracks(),
+      ]).then(([libRes, plRes, off]) => {
+        setStats({
+          liked: libRes.count || 0,
+          playlists: plRes.count || 0,
+          offline: off.length,
+        });
+      }).catch(() => {});
     }
   }, [user]);
 
@@ -241,60 +254,53 @@ export default function Profile({ session }: { session?: Session | null }) {
           )}
         </div>
 
-        {/* Personal Stream Server & Security Section */}
+        {/* Listening Stats & Student Chill Shortcuts */}
         <div className="relative z-10 w-full max-w-md px-4 pb-32 flex flex-col gap-4">
-          <div className="bg-[#1e1b24] border border-white/5 rounded-2xl p-6">
-            <h2 className="text-lg font-black text-white mb-2 flex items-center gap-2">
-              <span className="material-symbols-outlined text-[#D2EA7C]">dns</span>
-              Personal Stream Server
-            </h2>
-            <p className="text-xs text-white/50 mb-3 leading-relaxed">
-              Optional: If you run <code className="text-[#D2EA7C]">mytune-node-backend</code> on your own PC/network, paste its URL (e.g. <code className="text-white/70">http://localhost:3001</code>) to resolve full streams from your own IP.
+          <div className="grid grid-cols-3 gap-3">
+            <button onClick={() => navigate('/library')} className="glass-card p-4 text-center active:scale-95 transition-transform">
+              <p className="text-2xl font-black text-[#D2EA7C]">{stats.liked}</p>
+              <p className="text-[11px] font-bold text-white/50 uppercase tracking-wider mt-0.5">Liked</p>
+            </button>
+            <button onClick={() => navigate('/library')} className="glass-card p-4 text-center active:scale-95 transition-transform">
+              <p className="text-2xl font-black text-white">{stats.playlists}</p>
+              <p className="text-[11px] font-bold text-white/50 uppercase tracking-wider mt-0.5">Playlists</p>
+            </button>
+            <button onClick={() => navigate('/library')} className="glass-card p-4 text-center active:scale-95 transition-transform">
+              <p className="text-2xl font-black text-cyan-300">{stats.offline}</p>
+              <p className="text-[11px] font-bold text-white/50 uppercase tracking-wider mt-0.5">Offline</p>
+            </button>
+          </div>
+
+          <div className="bg-[#1e1b24] border border-white/5 rounded-2xl p-5 flex flex-col gap-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-black text-white flex items-center gap-2">
+                <span className="material-symbols-outlined text-[#D2EA7C]">diversity_3</span>
+                Chill With Friends
+              </h2>
+              <span className="text-[10px] font-extrabold px-2.5 py-0.5 rounded-full bg-[#D2EA7C]/15 text-[#D2EA7C]">v2.0</span>
+            </div>
+            <p className="text-xs text-white/55 leading-relaxed">
+              Start a live Chill Room to sync tracks with friends, share playlists from your Library, or relax with study rain & ambient focus sounds.
             </p>
-            <div className="flex gap-2">
-              <input
-                value={serverUrl}
-                onChange={(e) => setServerUrl(e.target.value)}
-                placeholder="http://localhost:3001"
-                className="flex-1 bg-transparent border border-white/10 rounded-xl px-3 py-2 text-sm text-white placeholder-white/25"
-              />
+            <div className="flex gap-2.5 pt-1">
               <button
-                onClick={() => {
-                  setCustomApiBase(serverUrl);
-                  toast.success(serverUrl.trim() ? 'Stream server saved!' : 'Reset to default');
-                }}
-                className="px-4 py-2 rounded-xl bg-[#D2EA7C] text-[#16141a] text-sm font-bold hover:opacity-90"
+                onClick={() => navigate('/chill')}
+                className="flex-1 py-2.5 rounded-xl bg-[#D2EA7C] text-[#16141a] text-xs font-extrabold active:scale-95 transition-transform"
               >
-                Save
+                Open Chill Room
+              </button>
+              <button
+                onClick={() => navigate('/create')}
+                className="flex-1 py-2.5 rounded-xl bg-white/10 text-white text-xs font-bold hover:bg-white/15 active:scale-95 transition-transform"
+              >
+                Upload / Insta
               </button>
             </div>
           </div>
 
-          <div className="bg-[#1e1b24] border border-white/5 rounded-2xl p-6">
-            <h2 className="text-lg font-black text-white mb-4 flex items-center gap-2">
-              <span className="material-symbols-outlined text-[#D2EA7C]">shield_person</span>
-              Security & Policy
-            </h2>
-            <div className="flex flex-col gap-4 text-sm text-white/70">
-              <p className="bg-white/5 p-3 rounded-lg border border-white/5">
-                <strong className="text-white">Note:</strong> I don't have any formal security or privacy policy. This app is strictly for personal use.
-              </p>
-              <div className="flex items-center gap-3">
-                <span className="material-symbols-outlined text-white/40">badge</span>
-                <div>
-                  <p className="text-xs text-white/40 font-bold uppercase">Name</p>
-                  <p className="text-white font-medium">Rohit</p>
-                </div>
-              </div>
-              <div className="flex items-center gap-3">
-                <span className="material-symbols-outlined text-white/40">mail</span>
-                <div>
-                  <p className="text-xs text-white/40 font-bold uppercase">Contact Email</p>
-                  <p className="text-white font-medium">rohit2906a@gmail.com</p>
-                </div>
-              </div>
-            </div>
-          </div>
+          <p className="text-center text-xs text-white/30 pt-1">
+            MyTune v2.0 • Made for peaceful vibes & friends 💜
+          </p>
         </div>
 
       </div>

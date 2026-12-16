@@ -7,13 +7,15 @@ import { fetchAudiusTrending, searchAllMusic } from '../lib/musicApi';
 
 const GENRES = ['Trending', 'Pop', 'Hip-Hop/Rap', 'Electronic', 'R&B/Soul', 'Lo-Fi', 'Rock'];
 const QUICK_LANG_CHIPS = [
+  { label: 'Late Night Study', query: 'lofi chill study beats' },
+  { label: 'Hostel Chill', query: 'chill acoustic indie songs' },
   { label: 'Hindi Hits', query: 'Hindi top hits songs' },
   { label: 'Telugu Hits', query: 'Telugu top songs' },
   { label: 'Tamil Hits', query: 'Tamil top songs' },
   { label: 'Punjabi Hits', query: 'Punjabi top songs' },
   { label: 'English Hits', query: 'English pop top hits' },
   { label: 'K-Pop', query: 'K-Pop hits' },
-  { label: 'Chill / Lo-Fi', query: 'Lofi chill beats' },
+  { label: 'Road Trip', query: 'feel good road trip songs' },
 ];
 
 function formatDuration(sec?: number) {

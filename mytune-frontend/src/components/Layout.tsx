@@ -8,7 +8,7 @@ import { supabase } from '../lib/supabase';
 const NAV_ITEMS = [
   { name: 'Home',    path: '/discover', icon: 'home'          },
   { name: 'Search',  path: '/search',   icon: 'search'        },
-  { name: 'Insta DL',path: '/create',   icon: 'downloading'   },
+  { name: 'Chill',   path: '/chill',    icon: 'diversity_3'   },
   { name: 'Library', path: '/library',  icon: 'library_music' },
   { name: 'Profile', path: '/profile',  icon: 'person'        },
 ];
@@ -69,7 +69,10 @@ export default function Layout() {
       {/* ── Desktop Sidebar ─────────────────────────────────────── */}
       <aside className="hidden md:flex flex-col w-64 flex-shrink-0 glass-dark z-50 relative">
         <div className="p-6 overflow-y-auto inner-scroll flex-grow">
-          <Logo className="w-32 h-9 mb-10" showText={true} />
+          <div className="flex items-center gap-2 mb-10">
+            <Logo className="w-32 h-9" showText={true} />
+            <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-[#D2EA7C]/15 text-[#D2EA7C]">v2</span>
+          </div>
           <nav className="flex flex-col gap-1">
             <div className="text-[10px] font-bold text-white/30 tracking-widest uppercase mb-3 ml-2">Menu</div>
             {NAV_ITEMS.map(item => (

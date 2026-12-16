@@ -4,6 +4,7 @@ import { usePlayer } from '../context/PlayerContext';
 import type { Track } from '../context/PlayerContext';
 import { supabase } from '../lib/supabase';
 import { downloadAndCacheTrack } from '../lib/offlineCache';
+import { ambientMixer, type AmbientPreset } from '../lib/ambientMixer';
 
 export default function GlobalPlayer() {
   const {
@@ -41,7 +42,25 @@ export default function GlobalPlayer() {
   const [panelTab, setPanelTab] = useState<'lyrics' | 'queue'>('lyrics');
   const [showSleepMenu, setShowSleepMenu] = useState(false);
   const [sleepNow, setSleepNow] = useState(Date.now());
+  const [ambientPreset, setAmbientPreset] = useState<AmbientPreset>(ambientMixer.getPreset());
   const activeLyricRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    return ambientMixer.subscribe(() => setAmbientPreset(ambientMixer.getPreset()));
+  }, []);
+
+  const cycleAmbient = () => {
+    const order: AmbientPreset[] = ['off', 'rain', 'vinyl', 'night'];
+    const nextPreset = order[(order.indexOf(ambientPreset) + 1) % order.length];
+    ambientMixer.setPreset(nextPreset);
+    const names: Record<AmbientPreset, string> = {
+      off: 'Focus ambient sound off',
+      rain: 'Soft Rain focus sound on 🌧️',
+      vinyl: 'Warm Vinyl focus sound on 📻',
+      night: 'Night Chill focus sound on 🌙',
+    };
+    hotToast(names[nextPreset]);
+  };
 
   const loadPlaylists = async () => {
     const { data: { user } } = await supabase.auth.getUser();
@@ -288,6 +307,14 @@ export default function GlobalPlayer() {
                 </span>
               </div>
               <div className="flex items-center gap-2">
+                <button
+                  onClick={cycleAmbient}
+                  className={`w-10 h-10 flex items-center justify-center rounded-full ${ambientPreset !== 'off' ? 'text-[#D2EA7C]' : 'text-white'}`}
+                  style={{ background: ambientPreset !== 'off' ? 'rgba(210,234,124,0.18)' : 'rgba(255,255,255,0.08)' }}
+                  title="Peaceful Focus Sound"
+                >
+                  <span className="material-symbols-outlined text-xl">spa</span>
+                </button>
                 <button
                   onClick={() => setShowSleepMenu(true)}
                   className={`w-10 h-10 flex items-center justify-center rounded-full relative ${sleepActive ? 'text-[#D2EA7C]' : 'text-white'}`}

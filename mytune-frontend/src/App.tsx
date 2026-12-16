@@ -10,6 +10,8 @@ import Search from './pages/Search';
 import Create from './pages/Create';
 import Library from './pages/Library';
 import Profile from './pages/Profile';
+import ChillRoom from './pages/ChillRoom';
+import SharedPlaylist from './pages/SharedPlaylist';
 
 import { PlayerProvider } from './context/PlayerContext';
 import Onboarding from './pages/Onboarding';
@@ -103,6 +105,9 @@ function App() {
             <Route index element={<Navigate to="/discover" replace />} />
             <Route path="discover" element={<Discover />} />
             <Route path="search"   element={<Search />} />
+            <Route path="chill"    element={<ChillRoom />} />
+            <Route path="chill/:roomCode" element={<ChillRoom />} />
+            <Route path="shared"   element={<SharedPlaylist />} />
             <Route path="create"   element={<Create />} />
             <Route path="library"  element={<Library />} />
             <Route path="profile"  element={<Profile session={session} />} />
