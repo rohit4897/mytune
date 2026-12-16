@@ -272,13 +272,10 @@ export default function Profile({ session }: { session?: Session | null }) {
           </div>
 
           <div className="bg-[#1e1b24] border border-white/5 rounded-2xl p-5 flex flex-col gap-3">
-            <div className="flex items-center justify-between">
-              <h2 className="text-base font-black text-white flex items-center gap-2">
-                <span className="material-symbols-outlined text-[#D2EA7C]">diversity_3</span>
-                Chill With Friends
-              </h2>
-              <span className="text-[10px] font-extrabold px-2.5 py-0.5 rounded-full bg-[#D2EA7C]/15 text-[#D2EA7C]">v2.0</span>
-            </div>
+            <h2 className="text-base font-black text-white flex items-center gap-2">
+              <span className="material-symbols-outlined text-[#D2EA7C]">diversity_3</span>
+              Chill With Friends
+            </h2>
             <p className="text-xs text-white/55 leading-relaxed">
               Start a live Chill Room to sync tracks with friends, share playlists from your Library, or relax with study rain & ambient focus sounds.
             </p>
@@ -299,7 +296,7 @@ export default function Profile({ session }: { session?: Session | null }) {
           </div>
 
           <p className="text-center text-xs text-white/30 pt-1">
-            MyTune v2.0 • Made for peaceful vibes & friends 💜
+            MyTune • Made for peaceful vibes & friends 💜
           </p>
         </div>
 

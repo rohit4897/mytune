@@ -365,8 +365,7 @@ export default function ChillRoom() {
     return (
       <div className="inner-scroll h-full overflow-y-auto px-4 pt-6 w-full max-w-2xl mx-auto flex flex-col gap-6" style={{ paddingBottom: '130px' }}>
         <div>
-          <span className="text-[11px] font-extrabold uppercase tracking-widest text-[#D2EA7C]">MyTune v2.0</span>
-          <h1 className="text-3xl font-black text-white mt-0.5">Chill & Listen Together</h1>
+          <h1 className="text-3xl font-black text-white">Chill & Listen Together</h1>
           <p className="text-sm text-white/50 mt-1">Study peacefully with ambient soundscapes or start a live room to vibe with friends.</p>
         </div>
 

@@ -1,6 +1,8 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import toast from 'react-hot-toast';
 import { supabase } from '../lib/supabase';
+import { usePlayer, Track } from '../context/PlayerContext';
+import { buildSharedPlaylistUrl } from '../lib/shareUtils';
 
 export default function Create() {
   const [showImportModal, setShowImportModal] = useState(false);
@@ -13,6 +15,80 @@ export default function Create() {
   const [localTitle, setLocalTitle] = useState('');
   const [localArtist, setLocalArtist] = useState('');
   const [isUploading, setIsUploading] = useState(false);
+
+  const [instaSongs, setInstaSongs] = useState<any[]>([]);
+  const { currentTrack, playQueue } = usePlayer();
+
+  const loadInstaSongs = async () => {
+    try {
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!user) return;
+      const { data: pl } = await supabase
+        .from('playlists')
+        .select('id')
+        .eq('user_id', user.id)
+        .ilike('name', 'Insta Songs')
+        .limit(1);
+      if (pl && pl.length > 0) {
+        const { data: tracks } = await supabase
+          .from('playlist_tracks')
+          .select('*')
+          .eq('playlist_id', pl[0].id)
+          .order('created_at', { ascending: false });
+        if (tracks) setInstaSongs(tracks);
+      }
+    } catch {}
+  };
+
+  useEffect(() => {
+    loadInstaSongs();
+  }, []);
+
+  const shareInstaLibrary = async () => {
+    if (!instaSongs.length) {
+      toast('Extract at least one Insta song first!');
+      return;
+    }
+    const { data: { user } } = await supabase.auth.getUser();
+    const sharedBy =
+      user?.user_metadata?.username ||
+      user?.user_metadata?.full_name ||
+      user?.email?.split('@')[0] ||
+      'friend';
+
+    const tracks: Track[] = instaSongs.map(t => ({
+      id: t.track_id || t.id,
+      title: t.title,
+      artist: t.artist,
+      cover_url: t.cover_url,
+      preview_url: t.preview_url || '',
+    }));
+
+    const url = buildSharedPlaylistUrl({
+      name: 'Insta Songs',
+      cover: 'og',
+      sharedBy,
+      tracks,
+    });
+
+    try {
+      if (navigator.share) {
+        await navigator.share({
+          title: 'Insta Songs — MyTune',
+          text: 'Listen to my extracted Insta Songs on MyTune 🎧',
+          url,
+        });
+      } else {
+        await navigator.clipboard.writeText(url);
+        toast.success('Insta Songs link copied! Share with friends 💜');
+      }
+    } catch (err: any) {
+      if (err?.name !== 'AbortError') {
+        await navigator.clipboard?.writeText(url).catch(() => {});
+        toast.success('Insta Songs link copied!');
+      }
+    }
+  };
 
   const addTrackToNamedPlaylist = async (
     userId: string,
@@ -131,6 +207,7 @@ export default function Create() {
 
       if (trimmedUrl.includes('instagram.com')) {
         await addTrackToNamedPlaylist(user.id, 'Insta Songs', newTrack);
+        await loadInstaSongs();
       }
 
       toast.success('Track saved to Library & "Insta Songs" playlist!');
@@ -217,7 +294,7 @@ export default function Create() {
       </section>
 
       {/* Creation Options - Two Bars */}
-      <section className="flex flex-col gap-4 max-w-3xl mx-auto w-full pb-24">
+      <section className="flex flex-col gap-4 max-w-3xl mx-auto w-full">
 
         {/* Bar 1: Local File Upload */}
         <div className="group relative flex items-center justify-between p-4 sm:p-6 bg-[#1A1625] rounded-3xl hover:bg-[#252031] transition-all duration-500 shadow-xl overflow-hidden border border-white/5 hover:border-[#D2EA7C]/40 text-left w-full">
@@ -285,6 +362,80 @@ export default function Create() {
           </div>
         </button>
 
+      </section>
+
+      {/* Saved Insta Songs + Share with Friends */}
+      <section className="flex flex-col gap-3 max-w-3xl mx-auto w-full pb-28">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h3 className="text-lg font-black text-white">Your Insta Songs</h3>
+            <p className="text-xs text-white/45">{instaSongs.length} saved tracks</p>
+          </div>
+          {instaSongs.length > 0 && (
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => {
+                  const q: Track[] = instaSongs.map(t => ({
+                    id: t.track_id || t.id,
+                    title: t.title,
+                    artist: t.artist,
+                    cover_url: t.cover_url,
+                    preview_url: t.preview_url || '',
+                  }));
+                  playQueue(q, 0);
+                }}
+                className="px-3.5 py-2 rounded-full bg-white/10 hover:bg-white/15 text-white text-xs font-bold flex items-center gap-1"
+              >
+                <span className="material-symbols-outlined text-base" style={{ fontVariationSettings: "'FILL' 1" }}>play_arrow</span>
+                Play All
+              </button>
+              <button
+                onClick={shareInstaLibrary}
+                className="px-3.5 py-2 rounded-full bg-[#D2EA7C] text-black text-xs font-extrabold flex items-center gap-1 active:scale-95 transition-transform"
+              >
+                <span className="material-symbols-outlined text-base">share</span>
+                Share with Friends
+              </button>
+            </div>
+          )}
+        </div>
+
+        {instaSongs.length === 0 ? (
+          <div className="glass-card p-5 text-center text-white/40 text-sm">
+            No Insta songs yet — paste an Instagram Reel link above to extract and share with friends!
+          </div>
+        ) : (
+          <div className="flex flex-col gap-1.5">
+            {instaSongs.map((track, i) => {
+              const isActive = currentTrack?.id === (track.track_id || track.id);
+              return (
+                <div
+                  key={track.id}
+                  onClick={() => {
+                    const q: Track[] = instaSongs.map(t => ({
+                      id: t.track_id || t.id,
+                      title: t.title,
+                      artist: t.artist,
+                      cover_url: t.cover_url,
+                      preview_url: t.preview_url || '',
+                    }));
+                    playQueue(q, i);
+                  }}
+                  className={`flex items-center gap-3 p-2.5 rounded-xl cursor-pointer transition-colors ${isActive ? 'bg-[#D2EA7C]/15' : 'bg-[#1A1625]/70 hover:bg-white/5'}`}
+                >
+                  <img src={track.cover_url} alt="" className="w-11 h-11 rounded-lg object-cover flex-shrink-0" />
+                  <div className="flex-1 min-w-0">
+                    <p className={`text-sm font-bold truncate ${isActive ? 'text-[#D2EA7C]' : 'text-white'}`}>{track.title}</p>
+                    <p className="text-xs text-white/50 truncate">{track.artist}</p>
+                  </div>
+                  <span className="material-symbols-outlined text-[#D2EA7C] text-xl" style={{ fontVariationSettings: "'FILL' 1" }}>
+                    {isActive ? 'graphic_eq' : 'play_circle'}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </section>
 
       {/* Local Upload Metadata Modal */}

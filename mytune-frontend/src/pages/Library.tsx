@@ -275,6 +275,8 @@ function CoverPickerModal({
 export default function Library() {
   const [likedTracks, setLikedTracks] = useState<any[]>([]);
   const [offlineTracks, setOfflineTracks] = useState<Track[]>([]);
+  const [instaPlaylist, setInstaPlaylist] = useState<any | null>(null);
+  const [instaTracks, setInstaTracks] = useState<any[]>([]);
   const [playlists, setPlaylists] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -316,6 +318,18 @@ export default function Library() {
         if (playlistsData) {
           setPlaylists(playlistsData);
           localStorage.setItem('mytune_playlists', JSON.stringify(playlistsData));
+          const instaPl = playlistsData.find((p: any) => String(p.name || '').toLowerCase() === 'insta songs') || null;
+          setInstaPlaylist(instaPl);
+          if (instaPl) {
+            const { data: iTracks } = await supabase
+              .from('playlist_tracks')
+              .select('*')
+              .eq('playlist_id', instaPl.id)
+              .order('created_at', { ascending: false });
+            if (iTracks) setInstaTracks(iTracks);
+          } else {
+            setInstaTracks([]);
+          }
         }
       }
     } catch {
@@ -421,8 +435,8 @@ export default function Library() {
     }
   };
 
-  const shareSelectedPlaylist = async () => {
-    if (!selectedPlaylist || playlistTracks.length === 0) {
+  const shareTrackList = async (name: string, cover: string | null | undefined, rawTracks: any[]) => {
+    if (!rawTracks.length) {
       toast('Add some songs first before sharing!');
       return;
     }
@@ -433,7 +447,7 @@ export default function Library() {
       user?.email?.split('@')[0] ||
       'friend';
 
-    const tracks: Track[] = playlistTracks.map(t => ({
+    const tracks: Track[] = rawTracks.map(t => ({
       id: t.track_id || t.id,
       title: t.title,
       artist: t.artist,
@@ -444,8 +458,8 @@ export default function Library() {
     }));
 
     const url = buildSharedPlaylistUrl({
-      name: selectedPlaylist.name,
-      cover: selectedPlaylist.cover,
+      name,
+      cover,
       sharedBy,
       tracks,
     });
@@ -453,8 +467,8 @@ export default function Library() {
     try {
       if (navigator.share) {
         await navigator.share({
-          title: `${selectedPlaylist.name} — MyTune`,
-          text: `Check out my "${selectedPlaylist.name}" playlist on MyTune 🎧`,
+          title: `${name} — MyTune`,
+          text: `Check out my "${name}" playlist on MyTune 🎧`,
           url,
         });
       } else {
@@ -467,6 +481,11 @@ export default function Library() {
         toast.success('Playlist link copied!');
       }
     }
+  };
+
+  const shareSelectedPlaylist = async () => {
+    if (!selectedPlaylist) return;
+    await shareTrackList(selectedPlaylist.name, selectedPlaylist.cover, playlistTracks);
   };
 
   const deletePlaylist = async () => {
@@ -667,6 +686,55 @@ export default function Library() {
   return (
     <div className="inner-scroll h-full overflow-y-auto px-4 pt-6 w-full max-w-2xl mx-auto flex flex-col gap-6" style={{ paddingBottom: '120px' }}>
       <h1 className="text-3xl font-black text-white">Your Library</h1>
+
+      {/* Insta Songs & Downloader Section */}
+      <section className="glass-card p-4 flex flex-col gap-3 border border-[#D2EA7C]/20">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-11 h-11 rounded-2xl bg-[#D2EA7C]/15 border border-[#D2EA7C]/30 flex items-center justify-center flex-shrink-0">
+              <span className="material-symbols-outlined text-[#D2EA7C] text-2xl">downloading</span>
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-base font-black text-white truncate">Insta Songs & Downloads</h2>
+              <p className="text-xs text-white/50 truncate">
+                {instaTracks.length > 0 ? `${instaTracks.length} saved Insta songs` : 'Extract Reels & local MP3s'}
+              </p>
+            </div>
+          </div>
+          <button
+            onClick={() => navigate('/create')}
+            className="px-3.5 py-2 rounded-full bg-[#D2EA7C] text-black text-xs font-extrabold flex items-center gap-1 flex-shrink-0 active:scale-95 transition-transform"
+          >
+            <span className="material-symbols-outlined text-base">add</span>
+            Download
+          </button>
+        </div>
+
+        <div className="flex gap-2">
+          {instaPlaylist && (
+            <button
+              onClick={() => openPlaylist(instaPlaylist)}
+              className="flex-1 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white text-xs font-bold flex items-center justify-center gap-1.5"
+            >
+              <span className="material-symbols-outlined text-base">queue_music</span>
+              Open Insta Songs
+            </button>
+          )}
+          <button
+            onClick={() => {
+              if (instaTracks.length > 0) {
+                shareTrackList('Insta Songs', 'og', instaTracks);
+              } else {
+                navigate('/create');
+              }
+            }}
+            className="flex-1 py-2 rounded-xl bg-[#D2EA7C]/15 hover:bg-[#D2EA7C]/25 text-[#D2EA7C] text-xs font-bold flex items-center justify-center gap-1.5"
+          >
+            <span className="material-symbols-outlined text-base">share</span>
+            {instaTracks.length > 0 ? 'Share Insta Library' : 'Add Insta Song'}
+          </button>
+        </div>
+      </section>
 
       {/* Playlists */}
       <section className="flex flex-col gap-4">
