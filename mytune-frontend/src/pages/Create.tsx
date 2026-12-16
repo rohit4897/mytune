@@ -10,6 +10,10 @@ export default function Create() {
   const [importUrl, setImportUrl] = useState('');
   const [importTitle, setImportTitle] = useState('');
   const [importArtist, setImportArtist] = useState('');
+  const [apifyToken, setApifyToken] = useState(() => {
+    try { return localStorage.getItem('mytune_apify_token') || ''; } catch { return ''; }
+  });
+  const [showTokenField, setShowTokenField] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
 
   const [pendingLocalFile, setPendingLocalFile] = useState<File | null>(null);
@@ -154,11 +158,15 @@ export default function Create() {
           const instaRes = await fetch(`${apiBase}/api/insta`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ url: trimmedUrl }),
+            body: JSON.stringify({
+              url: trimmedUrl,
+              ...(apifyToken.trim() ? { apifyToken: apifyToken.trim() } : {}),
+            }),
           });
 
           const instaData = await instaRes.json().catch(() => ({}));
           if (!instaRes.ok) {
+            if (instaRes.status === 401) setShowTokenField(true);
             throw new Error(instaData?.error || 'Instagram extraction failed');
           }
 
@@ -510,6 +518,33 @@ export default function Create() {
               placeholder="Artist Name or Editor... (Optional)"
               className="w-full bg-[#110D17] border border-white/10 rounded-xl p-3 text-white placeholder-white/30"
             />
+
+            {showTokenField ? (
+              <div className="flex flex-col gap-1.5">
+                <input
+                  value={apifyToken}
+                  onChange={e => {
+                    const val = e.target.value;
+                    setApifyToken(val);
+                    try {
+                      if (val.trim()) localStorage.setItem('mytune_apify_token', val.trim());
+                      else localStorage.removeItem('mytune_apify_token');
+                    } catch {}
+                  }}
+                  placeholder="Apify Token (apify_api_...)"
+                  className="w-full bg-[#110D17] border border-[#C8F560]/40 rounded-xl p-3 text-white placeholder-white/30 text-xs"
+                />
+                <p className="text-[11px] text-white/45">Saved privately on your device only (or set APIFY_TOKEN in Vercel).</p>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setShowTokenField(true)}
+                className="self-start text-xs text-white/45 hover:text-[#C8F560] underline"
+              >
+                {apifyToken ? 'Update Apify Token' : 'Use my Apify Token'}
+              </button>
+            )}
 
             <div className="flex gap-3 mt-2">
               <button onClick={() => setShowImportModal(false)} disabled={isImporting} className="flex-1 py-3 rounded-xl bg-white/10 text-white font-bold hover:bg-white/20 disabled:opacity-50">Cancel</button>
