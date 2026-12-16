@@ -158,11 +158,26 @@ export const resolveAudioSource = async (track: {
   }
 };
 
-export const resolveYouTubeVideoIds = async (track: {
-  id: string;
-  title: string;
-  artist: string;
-}): Promise<string[]> => {
+const ytVideoIdCache = new Map<string, string[]>();
+
+export const resolveYouTubeVideoIds = async (
+  track: {
+    id: string;
+    title: string;
+    artist: string;
+  },
+  includeAlternates = false
+): Promise<string[]> => {
+  const cached = ytVideoIdCache.get(track.id);
+  if (cached && cached.length > 0 && (!includeAlternates || cached.length > 1)) {
+    return cached;
+  }
+
+  // Instant 0ms path when the track already came from YouTube search
+  if (track.id.startsWith('yt-') && track.id.length > 3 && !includeAlternates) {
+    return [track.id.slice(3)];
+  }
+
   const candidates: string[] = [];
   if (track.id.startsWith('yt-') && track.id.length > 3) {
     candidates.push(track.id.slice(3));
@@ -171,7 +186,7 @@ export const resolveYouTubeVideoIds = async (track: {
   try {
     const res = await fetch(
       getApiUrl(`/api/stream?mode=search&q=${encodeURIComponent(`${track.title} ${track.artist}`)}`),
-      { signal: AbortSignal.timeout(6500) }
+      { signal: AbortSignal.timeout(5500) }
     );
     if (res.ok) {
       const data = await res.json();
@@ -185,7 +200,17 @@ export const resolveYouTubeVideoIds = async (track: {
     // Return any direct ID we had
   }
 
+  if (candidates.length > 0) {
+    ytVideoIdCache.set(track.id, candidates);
+  }
   return candidates;
+};
+
+export const prefetchTrackSource = (track: Track | undefined) => {
+  if (!track) return;
+  if (isDirectFullStream(track) || track.id.startsWith('yt-')) return;
+  if (ytVideoIdCache.has(track.id)) return;
+  resolveYouTubeVideoIds(track).catch(() => {});
 };
 
 export const getCachedAudioUrl = async (track: {

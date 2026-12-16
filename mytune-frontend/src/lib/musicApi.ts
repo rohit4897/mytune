@@ -14,9 +14,25 @@ export interface Track {
 const AUDIUS_BASE = 'https://api.audius.co/v1';
 const AUDIUS_APP = 'MyTune';
 const DEFAULT_COVER = './icon.png';
+const MAX_TRACK_DURATION_SEC = 359; // strictly under 6 minutes
+const JUNK_TITLE_RE = /\b(jukebox|non[- ]?stop|1\s*hour|2\s*hour|full\s*album|audio\s*jukebox|back\s*to\s*back|mega\s*mix|mashup\s*mix)\b/i;
+
+export function isValidSongTrack(track: { title?: string; duration?: number }): boolean {
+  if (typeof track.duration === 'number' && track.duration >= MAX_TRACK_DURATION_SEC) {
+    return false;
+  }
+  if (track.title && JUNK_TITLE_RE.test(track.title)) {
+    return false;
+  }
+  return true;
+}
 
 function mapAudiusTrack(item: any): Track | null {
   if (!item?.id || !item?.title || item?.is_streamable === false) return null;
+  const duration = typeof item.duration === 'number' ? item.duration : undefined;
+  const title = String(item.title).trim();
+  if (!isValidSongTrack({ title, duration })) return null;
+
   const cover =
     item.artwork?.['480x480'] ||
     item.artwork?.['1000x1000'] ||
@@ -25,11 +41,11 @@ function mapAudiusTrack(item: any): Track | null {
 
   return {
     id: `audius-${item.id}`,
-    title: String(item.title).trim(),
+    title,
     artist: String(item.user?.name || item.user?.handle || 'Independent Artist').trim(),
     cover_url: cover,
     preview_url: `${AUDIUS_BASE}/tracks/${encodeURIComponent(item.id)}/stream?app_name=${AUDIUS_APP}`,
-    duration: typeof item.duration === 'number' ? item.duration : undefined,
+    duration,
     source: 'audius',
   };
 }
@@ -39,14 +55,17 @@ function mapITunesTrack(item: any): Track | null {
   const cover = item?.artworkUrl100?.replace('100x100bb', '600x600bb') || '';
   const preview = item?.previewUrl || '';
   if (!id || !cover || !preview) return null;
+  const title = String(item.trackName || 'Unknown Track').trim();
+  const duration = typeof item.trackTimeMillis === 'number' ? Math.round(item.trackTimeMillis / 1000) : 30;
+  if (!isValidSongTrack({ title, duration })) return null;
 
   return {
     id,
-    title: String(item.trackName || 'Unknown Track').trim(),
+    title,
     artist: String(item.artistName || 'Unknown Artist').trim(),
     cover_url: cover,
     preview_url: preview,
-    duration: typeof item.trackTimeMillis === 'number' ? Math.round(item.trackTimeMillis / 1000) : 30,
+    duration,
     source: 'itunes',
   };
 }
@@ -133,13 +152,16 @@ export async function searchYouTubeMusic(query: string): Promise<Track[]> {
     const mapped: Track[] = [];
     for (const item of data?.tracks || []) {
       if (!item?.videoId || !item?.title) continue;
+      const title = String(item.title).trim();
+      const duration = typeof item.duration === 'number' ? item.duration : undefined;
+      if (!isValidSongTrack({ title, duration })) continue;
       mapped.push({
         id: `yt-${item.videoId}`,
-        title: String(item.title).trim(),
+        title,
         artist: String(item.artist || 'YouTube Music').trim(),
         cover_url: item.cover_url || `https://i.ytimg.com/vi/${item.videoId}/hqdefault.jpg`,
         preview_url: '',
-        duration: typeof item.duration === 'number' ? item.duration : undefined,
+        duration,
         source: 'youtube',
       });
     }

@@ -4,26 +4,35 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 
 class MusicPlayerService : Service() {
 
     private val CHANNEL_ID = "MyTuneAudioChannel"
     private val NOTIFICATION_ID = 1
+    private var wakeLock: PowerManager.WakeLock? = null
 
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
+        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+        wakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "MyTune::AudioWakeLock")?.apply {
+            setReferenceCounted(false)
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val title = intent?.getStringExtra("title") ?: "Playing Audio"
         val artist = intent?.getStringExtra("artist") ?: "MyTune"
-        // In a full implementation, ExoPlayer or MediaPlayer would be initialized here
-        // and attached to this Foreground Service to prevent the OS from killing the process.
+
+        if (wakeLock?.isHeld == false) {
+            wakeLock?.acquire(60 * 60 * 1000L)
+        }
 
         val notificationIntent = Intent(this, MainActivity::class.java)
         val pendingIntent = PendingIntent.getActivity(
@@ -40,7 +49,6 @@ class MusicPlayerService : Service() {
 
         startForeground(NOTIFICATION_ID, notification)
 
-        // START_STICKY tells the OS to recreate the service if it's killed due to low memory
         return START_STICKY
     }
 
@@ -50,7 +58,11 @@ class MusicPlayerService : Service() {
 
     override fun onDestroy() {
         super.onDestroy()
-        // Stop audio playback here
+        try {
+            if (wakeLock?.isHeld == true) {
+                wakeLock?.release()
+            }
+        } catch (_: Exception) {}
     }
 
     private fun createNotificationChannel() {

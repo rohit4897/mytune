@@ -26,6 +26,9 @@ async function getInnertube() {
   return yt;
 }
 
+const MAX_SONG_DURATION_SEC = 359; // strictly under 6 minutes
+const JUNK_TITLE_RE = /\b(jukebox|non[- ]?stop|1\s*hour|2\s*hour|full\s*album|audio\s*jukebox|back\s*to\s*back|mega\s*mix|mashup\s*mix)\b/i;
+
 function extractSearchItems(searchResults, limit = 10) {
   const candidates = [
     ...(searchResults?.songs?.contents || []),
@@ -37,23 +40,29 @@ function extractSearchItems(searchResults, limit = 10) {
   for (const item of candidates) {
     const id = item?.id || item?.video_id;
     if (typeof id !== 'string' || id.length === 0 || seen.has(id)) continue;
-    seen.add(id);
 
     const title =
       (typeof item?.title === 'string' ? item.title : item?.title?.text) ||
       item?.name ||
       'Unknown Track';
+    const titleStr = String(title).trim();
+    const duration = typeof item?.duration?.seconds === 'number' ? item.duration.seconds : undefined;
+
+    // Exclude 6+ minute videos (jukeboxes, compilations, full albums)
+    if (duration !== undefined && duration >= MAX_SONG_DURATION_SEC) continue;
+    if (JUNK_TITLE_RE.test(titleStr)) continue;
+
+    seen.add(id);
     const artist =
       (Array.isArray(item?.artists) && item.artists.map((a) => a?.name).filter(Boolean).join(', ')) ||
       item?.author?.name ||
       'YouTube Music';
     const thumbs = item?.thumbnails || item?.thumbnail?.contents || [];
     const rawThumb = thumbs[thumbs.length - 1]?.url || thumbs[0]?.url || `https://i.ytimg.com/vi/${id}/hqdefault.jpg`;
-    const duration = typeof item?.duration?.seconds === 'number' ? item.duration.seconds : undefined;
 
     items.push({
       videoId: id,
-      title: String(title).trim(),
+      title: titleStr,
       artist: String(artist).trim(),
       cover_url: rawThumb,
       duration,

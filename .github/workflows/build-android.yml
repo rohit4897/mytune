@@ -25,6 +25,12 @@ jobs:
           distribution: temurin
           java-version: 21
 
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android 36 SDK Platform
+        run: sdkmanager "platforms;android-36" "build-tools;35.0.0"
+
       - name: Build Frontend & Sync Capacitor
         run: |
           cd mytune-frontend
@@ -35,6 +41,7 @@ jobs:
       - name: Build Debug APK
         run: |
           cd mytune-frontend/android
+          sed -i 's/\r$//' gradlew
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon
 

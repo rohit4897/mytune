@@ -1,6 +1,6 @@
 import { createContext, useContext, useState, useRef, useEffect, useCallback, ReactNode } from 'react';
 import toast from 'react-hot-toast';
-import { resolveAudioSource, resolveYouTubeVideoIds, type AudioResolution } from '../lib/offlineCache';
+import { resolveAudioSource, resolveYouTubeVideoIds, prefetchTrackSource, type AudioResolution } from '../lib/offlineCache';
 import { fetchLyricsData, type LyricLine } from '../lib/lyricsService';
 import { loadYouTubeIframeApi, type YTPlayerInstance } from '../lib/youtubePlayer';
 import type { Track } from '../lib/musicApi';
@@ -151,6 +151,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     audio.preload = 'metadata';
     audioRef.current = audio;
 
+    // Pre-warm YouTube IFrame API so switching to any song is instant
+    loadYouTubeIframeApi().catch(() => {});
+
     // Screen Wake Lock: keeps screen/audio awake when active
     let wakeLock: WakeLockSentinel | null = null;
     const acquireWakeLock = async () => {
@@ -220,8 +223,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     const ramp = () => {
       const audio = audioRef.current;
       if (!audio || playSessionIdRef.current !== sessionId) return;
-      if (audio.volume < 0.95) {
-        audio.volume = Math.min(1, audio.volume + 0.12);
+      if (audio.volume < 0.92) {
+        audio.volume = Math.min(1, audio.volume + 0.25);
         rampFrameRef.current = requestAnimationFrame(ramp);
       } else {
         audio.volume = 1;
@@ -246,7 +249,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       silentCtxRef.current.resume().catch(() => {});
     }
 
-    audio.volume = 0;
+    audio.volume = 0.25;
     audio.src = url;
 
     const p = audio.play();
@@ -353,8 +356,16 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
               }
             }
           },
-          onError: () => {
+          onError: async () => {
             if (playbackEngineRef.current !== 'youtube') return;
+            const track = currentTrackRef.current;
+            // If we only had the single direct yt- ID, try fetching backup search candidates lazily
+            if (track && ytCandidatesRef.current.length <= 1) {
+              const moreIds = await resolveYouTubeVideoIds(track, true);
+              if (moreIds.length > ytCandidatesRef.current.length) {
+                ytCandidatesRef.current = moreIds;
+              }
+            }
             const nextIdx = ytCandidateIdxRef.current + 1;
             if (nextIdx < ytCandidatesRef.current.length) {
               ytCandidateIdxRef.current = nextIdx;
@@ -364,7 +375,6 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
             }
 
             // All YouTube embed candidates failed — fall back to preview_url via <audio>
-            const track = currentTrackRef.current;
             if (track?.preview_url) {
               stopYouTube();
               fallbackStageRef.current = 'preview';
@@ -388,7 +398,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     }
   }, [playAudioUrl, stopYouTube, stopYtPolling]);
 
-  // ── Core playback: dual-engine (Direct Audio + YouTube Full-Length) ─
+  // ── Core playback: instant switch (stops previous song immediately) ─
   const loadAndPlay = useCallback(async (track: Track) => {
     const audio = audioRef.current;
     if (!audio) return;
@@ -396,17 +406,20 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     const sessionId = ++playSessionIdRef.current;
     pendingTrackRef.current = track.id;
     loadedTrackIdRef.current = null;
+
+    // Immediately halt both playback engines so there is ZERO overlap or delay
     cancelRamp();
     stopYtPolling();
+    stopYouTube();
+    audio.pause();
+    try { audio.currentTime = 0; } catch {}
+    setIsPlaying(false);
     setProgress(0);
     setDuration(track.duration && track.duration > 0 ? track.duration : 0);
 
-    if (playPromiseRef.current) {
-      try { await playPromiseRef.current; } catch {}
-    }
-    if (pendingTrackRef.current !== track.id || playSessionIdRef.current !== sessionId) return;
-
-    audio.pause();
+    // Prefetch upcoming track in queue so skipping next is instantaneous
+    const nextTrack = queueRef.current[queueIndexRef.current + 1];
+    prefetchTrackSource(nextTrack);
 
     const resolved = await resolveAudioSource(track);
     if (pendingTrackRef.current !== track.id || playSessionIdRef.current !== sessionId) return;
@@ -419,13 +432,14 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       return;
     }
 
-    // No direct full MP3 -> resolve YouTube Music videoIds and play full-length via official YouTube IFrame
+    // No direct full MP3 -> resolve YouTube Music videoId (0ms for yt- tracks, cached for others)
     const videoIds = await resolveYouTubeVideoIds(track);
     if (pendingTrackRef.current !== track.id || playSessionIdRef.current !== sessionId) return;
 
     if (videoIds.length > 0) {
       ytCandidatesRef.current = videoIds;
       ytCandidateIdxRef.current = 0;
+      notifyNativeAudio('play', track, `https://www.youtube.com/watch?v=${videoIds[0]}`);
       await startYouTubeVideo(videoIds[0], sessionId);
       return;
     }
@@ -472,6 +486,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       stopYtPolling();
       try { ytPlayerRef.current?.pauseVideo(); } catch {}
       setIsPlaying(false);
+      notifyNativeAudio('stop');
       return;
     }
     audioRef.current?.pause();
