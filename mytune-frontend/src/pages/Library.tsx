@@ -67,17 +67,50 @@ function PlaylistCover({
   );
 }
 
+function safeParseJson<T>(raw: string | null, fallback: T): T {
+  if (!raw) return fallback;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+async function fileToCompressedDataUrl(file: File, maxSize = 400): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    const objectUrl = URL.createObjectURL(file);
+    img.onload = () => {
+      URL.revokeObjectURL(objectUrl);
+      const scale = Math.min(1, maxSize / Math.max(img.width, img.height));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(img.width * scale));
+      canvas.height = Math.max(1, Math.round(img.height * scale));
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        reject(new Error('Canvas not supported'));
+        return;
+      }
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      resolve(canvas.toDataURL('image/jpeg', 0.8));
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      reject(new Error('Failed to load image'));
+    };
+    img.src = objectUrl;
+  });
+}
+
 // ─── Playlist Cover Picker modal ─────────────────────────────────────────────
 function CoverPickerModal({
   current,
   onSave,
   onClose,
-  playlistId,
 }: {
   current?: string | null;
   onSave: (cover: string) => void;
   onClose: () => void;
-  playlistId?: string;
 }) {
   const [tab, setTab] = useState<'gradient' | 'emoji' | 'photo'>('gradient');
   const [selected, setSelected] = useState<string>(current || GRADIENT_PRESETS[0].id);
@@ -89,16 +122,14 @@ function CoverPickerModal({
     if (!file) return;
     setUploading(true);
     try {
-      const ext = file.name.split('.').pop();
+      const ext = file.name.split('.').pop() || 'jpg';
       const fileName = `playlist-covers/${Date.now()}.${ext}`;
       const { error } = await supabase.storage.from('covers').upload(fileName, file, { contentType: file.type, upsert: true });
       if (error) {
-        // Fallback: use a local blob URL if storage bucket doesn't exist
-        console.warn('Storage upload failed, using local blob URL:', error.message);
-        const blobUrl = URL.createObjectURL(file);
-        setSelected(blobUrl);
+        console.warn('Storage upload failed, using compressed data URL:', error.message);
+        const dataUrl = await fileToCompressedDataUrl(file);
+        setSelected(dataUrl);
         setTab('photo');
-        setUploading(false);
         return;
       }
       const { data } = supabase.storage.from('covers').getPublicUrl(fileName);
@@ -106,9 +137,13 @@ function CoverPickerModal({
       setTab('photo');
     } catch (err: any) {
       console.error(err);
-      // Fallback to blob URL
-      const blobUrl = URL.createObjectURL(file);
-      setSelected(blobUrl);
+      try {
+        const dataUrl = await fileToCompressedDataUrl(file);
+        setSelected(dataUrl);
+        setTab('photo');
+      } catch {
+        toast.error('Failed to process image');
+      }
     } finally {
       setUploading(false);
     }
@@ -209,7 +244,7 @@ function CoverPickerModal({
               )}
               <span>{uploading ? 'Uploading...' : 'Choose from Camera Roll'}</span>
             </button>
-            {selected?.startsWith('http') || selected?.startsWith('blob') ? (
+            {selected?.startsWith('http') || selected?.startsWith('blob') || selected?.startsWith('data:') ? (
               <p className="text-xs text-white/40 text-center">Photo uploaded ✓ — tap Save to apply.</p>
             ) : null}
           </div>
@@ -249,18 +284,18 @@ export default function Library() {
   const [showCoverPicker, setShowCoverPicker] = useState(false);
   const [showEditCover, setShowEditCover] = useState(false);
 
-  const { currentTrack, playTrack, playQueue } = usePlayer();
+  const { currentTrack, playQueue } = usePlayer();
 
   useEffect(() => { fetchData(); }, []);
 
   const fetchData = async () => {
     setLoading(true);
-    
+
     // Load from cache first for instant display
-    const cachedLiked = localStorage.getItem('mytune_liked_tracks');
-    const cachedPlaylists = localStorage.getItem('mytune_playlists');
-    if (cachedLiked) setLikedTracks(JSON.parse(cachedLiked));
-    if (cachedPlaylists) setPlaylists(JSON.parse(cachedPlaylists));
+    const cachedLiked = safeParseJson<any[]>(localStorage.getItem('mytune_liked_tracks'), []);
+    const cachedPlaylists = safeParseJson<any[]>(localStorage.getItem('mytune_playlists'), []);
+    if (cachedLiked.length) setLikedTracks(cachedLiked);
+    if (cachedPlaylists.length) setPlaylists(cachedPlaylists);
 
     try {
       const { data: { user } } = await supabase.auth.getUser();
@@ -276,7 +311,7 @@ export default function Library() {
           localStorage.setItem('mytune_playlists', JSON.stringify(playlistsData));
         }
       }
-    } catch (err) {
+    } catch {
       console.log('Offline: using cached library data');
     }
     setLoading(false);
@@ -284,18 +319,19 @@ export default function Library() {
 
   const fetchPlaylistTracks = async (id: string) => {
     setLoadingTracks(true);
-    
+
     const cacheKey = `mytune_playlist_${id}`;
-    const cached = localStorage.getItem(cacheKey);
-    if (cached) setPlaylistTracks(JSON.parse(cached));
-    
+    const cached = safeParseJson<any[]>(localStorage.getItem(cacheKey), []);
+    if (cached.length) setPlaylistTracks(cached);
+    else setPlaylistTracks([]);
+
     try {
       const { data } = await supabase.from('playlist_tracks').select('*').eq('playlist_id', id).order('created_at', { ascending: false });
       if (data) {
         setPlaylistTracks(data);
         localStorage.setItem(cacheKey, JSON.stringify(data));
       }
-    } catch (err) {
+    } catch {
       console.log('Offline: using cached playlist tracks');
     }
     setLoadingTracks(false);
@@ -330,34 +366,55 @@ export default function Library() {
         .single();
       if (error) throw error;
       if (data) {
-        setPlaylists([data, ...playlists]);
+        const updatedList = [data, ...playlists];
+        setPlaylists(updatedList);
+        localStorage.setItem('mytune_playlists', JSON.stringify(updatedList));
         setIsCreating(false);
         setNewPlaylistName('');
         setNewPlaylistCover(GRADIENT_PRESETS[0].id);
+        toast.success('Playlist created!');
       }
     } catch (err: any) {
-      alert('Error creating playlist: ' + err.message);
+      toast.error('Error creating playlist: ' + (err?.message || 'Unknown error'));
     }
   };
 
   const updatePlaylistCover = async (cover: string) => {
     if (!selectedPlaylist || selectedPlaylist.id === 'liked') return;
     try {
-      await supabase.from('playlists').update({ cover }).eq('id', selectedPlaylist.id);
+      const { error } = await supabase.from('playlists').update({ cover }).eq('id', selectedPlaylist.id);
+      if (error) throw error;
       const updated = { ...selectedPlaylist, cover };
       setSelectedPlaylist(updated);
-      setPlaylists(prev => prev.map(p => p.id === selectedPlaylist.id ? updated : p));
-    } catch (err) {
+      setPlaylists(prev => {
+        const nextList = prev.map(p => p.id === selectedPlaylist.id ? updated : p);
+        localStorage.setItem('mytune_playlists', JSON.stringify(nextList));
+        return nextList;
+      });
+      toast.success('Cover updated!');
+    } catch (err: any) {
       console.error('Failed to update cover', err);
+      toast.error(err?.message || 'Failed to update cover');
     }
   };
 
   const deletePlaylist = async () => {
     if (!selectedPlaylist || selectedPlaylist.id === 'liked') return;
     if (!window.confirm(`Delete "${selectedPlaylist.name}"?`)) return;
-    await supabase.from('playlists').delete().eq('id', selectedPlaylist.id);
-    setPlaylists(prev => prev.filter(p => p.id !== selectedPlaylist.id));
-    setSelectedPlaylist(null);
+    try {
+      const { error } = await supabase.from('playlists').delete().eq('id', selectedPlaylist.id);
+      if (error) throw error;
+      setPlaylists(prev => {
+        const nextList = prev.filter(p => p.id !== selectedPlaylist.id);
+        localStorage.setItem('mytune_playlists', JSON.stringify(nextList));
+        return nextList;
+      });
+      localStorage.removeItem(`mytune_playlist_${selectedPlaylist.id}`);
+      setSelectedPlaylist(null);
+      toast.success('Playlist deleted');
+    } catch (err: any) {
+      toast.error(err?.message || 'Failed to delete playlist');
+    }
   };
 
   if (loading) {
@@ -388,7 +445,7 @@ export default function Library() {
           }}
         >
           {/* If it's a photo, show as full-bleed behind */}
-          {selectedPlaylist.cover?.startsWith?.('http') || selectedPlaylist.cover?.startsWith?.('blob') ? (
+          {selectedPlaylist.cover?.startsWith?.('http') || selectedPlaylist.cover?.startsWith?.('blob') || selectedPlaylist.cover?.startsWith?.('data:') ? (
             <img src={selectedPlaylist.cover} alt="" className="absolute inset-0 w-full h-full object-cover opacity-50" />
           ) : null}
           <div className="absolute inset-0 bg-gradient-to-t from-black/80 to-transparent" />
@@ -475,15 +532,32 @@ export default function Library() {
                   <button
                     onClick={async e => {
                       e.stopPropagation();
-                      if (selectedPlaylist.id === 'liked') {
-                        await supabase.from('library').delete().eq('id', track.id);
-                        setLikedTracks(prev => prev.filter(t => t.id !== track.id));
-                      } else {
-                        await supabase.from('playlist_tracks').delete().eq('id', track.id);
+                      try {
+                        if (selectedPlaylist.id === 'liked') {
+                          const { error } = await supabase.from('library').delete().eq('id', track.id);
+                          if (error) throw error;
+                          setLikedTracks(prev => {
+                            const nextLiked = prev.filter(t => t.id !== track.id);
+                            localStorage.setItem('mytune_liked_tracks', JSON.stringify(nextLiked));
+                            return nextLiked;
+                          });
+                        } else {
+                          const { error } = await supabase.from('playlist_tracks').delete().eq('id', track.id);
+                          if (error) throw error;
+                        }
+                        setPlaylistTracks(prev => {
+                          const nextTracks = prev.filter(t => t.id !== track.id);
+                          if (selectedPlaylist.id !== 'liked') {
+                            localStorage.setItem(`mytune_playlist_${selectedPlaylist.id}`, JSON.stringify(nextTracks));
+                          }
+                          return nextTracks;
+                        });
+                        toast.success('Removed from playlist');
+                      } catch (err: any) {
+                        toast.error(err?.message || 'Failed to remove track');
                       }
-                      setPlaylistTracks(prev => prev.filter(t => t.id !== track.id));
                     }}
-                    className="p-1.5 opacity-0 group-hover:opacity-100 transition-opacity text-white/40 hover:text-red-400"
+                    className="p-1.5 opacity-100 md:opacity-0 md:group-hover:opacity-100 transition-opacity text-white/40 hover:text-red-400"
                   >
                     <span className="material-symbols-outlined text-lg">delete</span>
                   </button>
@@ -499,7 +573,6 @@ export default function Library() {
             current={selectedPlaylist.cover}
             onSave={updatePlaylistCover}
             onClose={() => setShowEditCover(false)}
-            playlistId={selectedPlaylist.id}
           />
         )}
       </div>
@@ -548,7 +621,7 @@ export default function Library() {
                 onKeyDown={e => e.key === 'Enter' && createPlaylist()}
               />
             </div>
-            <p className="text-xs text-white/40 -mt-2 ml-15">Tap the icon above to pick a cover.</p>
+            <p className="text-xs text-white/40 -mt-2 ml-14">Tap the icon above to pick a cover.</p>
             <div className="flex gap-2">
               <button onClick={() => { setIsCreating(false); setNewPlaylistName(''); }} className="flex-1 py-2.5 rounded-xl bg-white/10 text-white font-bold text-sm">Cancel</button>
               <button

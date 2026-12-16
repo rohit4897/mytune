@@ -1,19 +1,29 @@
-import React, { useState, useEffect, useRef } from 'react';
+import { useState, useEffect } from 'react';
 import hotToast from 'react-hot-toast';
 import { usePlayer } from '../context/PlayerContext';
 import type { Track } from '../context/PlayerContext';
 import { supabase } from '../lib/supabase';
-
-declare global { interface Window { _mytuneAudio?: HTMLAudioElement; } }
+import { downloadAndCacheTrack } from '../lib/offlineCache';
 
 export default function GlobalPlayer() {
   const { currentTrack, isPlaying, progress, duration, toggle, next, prev, seek, isShuffle, toggleShuffle, repeatMode, toggleRepeatMode, lyrics, lyricsLoading } = usePlayer();
   const [showPlaylistMenu, setShowPlaylistMenu] = useState(false);
   const [pendingTrack, setPendingTrack] = useState<Track | null>(null);
   const [userPlaylists, setUserPlaylists] = useState<any[]>([]);
-  const [toast, setToast] = useState<string | null>(null);
   const [showNowPlaying, setShowNowPlaying] = useState(false);
   const [closing, setClosing] = useState(false);
+  const [downloading, setDownloading] = useState(false);
+
+  const loadPlaylists = async () => {
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return;
+    const { data, error } = await supabase
+      .from('playlists')
+      .select('*')
+      .eq('user_id', user.id)
+      .order('created_at', { ascending: false });
+    if (!error && data) setUserPlaylists(data);
+  };
 
   useEffect(() => {
     const handler = (e: Event) => {
@@ -26,51 +36,39 @@ export default function GlobalPlayer() {
     return () => window.removeEventListener('mytune:add-to-playlist', handler);
   }, []);
 
-  const showToast = (msg: string) => {
-    setToast(msg);
-    setTimeout(() => setToast(null), 2500);
-  };
-
-  const loadPlaylists = async () => {
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) return;
-    const { data } = await supabase.from('playlists').select('*').eq('user_id', user.id);
-    if (data) setUserPlaylists(data);
-  };
-
   const addToPlaylist = async (playlistId: string) => {
     const { data: { user } } = await supabase.auth.getUser();
     const track = pendingTrack || currentTrack;
     if (!user || !track) return;
     try {
-      await supabase.from('playlist_tracks').insert({
-        playlist_id: playlistId, user_id: user.id, track_id: track.id,
-        title: track.title, artist: track.artist, cover_url: track.cover_url, preview_url: track.preview_url,
+      const { error } = await supabase.from('playlist_tracks').insert({
+        playlist_id: playlistId,
+        user_id: user.id,
+        track_id: track.id,
+        title: track.title,
+        artist: track.artist,
+        cover_url: track.cover_url,
+        preview_url: track.preview_url,
       });
-      showToast('Added to playlist ✓');
-    } catch (err) { showToast('Failed to add'); }
+      if (error) throw error;
+      hotToast.success('Added to playlist ✓');
+    } catch (err: any) {
+      hotToast.error(err?.message || 'Failed to add to playlist');
+    }
     setShowPlaylistMenu(false);
     setPendingTrack(null);
   };
 
   const handleDownload = async (track: Track) => {
+    if (downloading) return;
+    setDownloading(true);
     try {
-      const { getCachedAudioUrl } = await import('../lib/offlineCache');
-      const offlineUrl = await getCachedAudioUrl({
-        id: track.id,
-        title: track.title,
-        artist: track.artist,
-        preview_url: track.preview_url,
-      });
-      const a = document.createElement('a');
-      a.href = offlineUrl;
-      a.download = `${track.title} - ${track.artist}.mp3`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      showToast('Downloading… ✓');
-    } catch (e) {
-      hotToast('Download failed');
+      const result = await downloadAndCacheTrack(track);
+      hotToast.success(result === 'downloaded' ? 'Saved for offline & downloaded ✓' : 'Opened audio stream');
+    } catch {
+      hotToast.error('Download failed');
+    } finally {
+      setDownloading(false);
     }
   };
 
@@ -86,24 +84,17 @@ export default function GlobalPlayer() {
 
   if (!currentTrack) return null;
 
-  const pct = duration > 0 ? (progress / duration) * 100 : 0;
-  const fmt = (t: number) => isNaN(t) ? '0:00' : `${Math.floor(t / 60)}:${Math.floor(t % 60).toString().padStart(2, '0')}`;
+  const pct = duration > 0 ? Math.min(100, Math.max(0, (progress / duration) * 100)) : 0;
+  const fmt = (t: number) => !Number.isFinite(t) || t < 0 ? '0:00' : `${Math.floor(t / 60)}:${Math.floor(t % 60).toString().padStart(2, '0')}`;
 
   return (
     <>
-      {/* Toast */}
-      {toast && (
-        <div className="fixed top-4 left-1/2 -translate-x-1/2 z-[300] bg-[#D2EA7C] text-black font-bold text-sm px-5 py-2 rounded-full shadow-lg">
-          {toast}
-        </div>
-      )}
-
       {/* Add to Playlist bottom sheet */}
       {showPlaylistMenu && (
         <div className="fixed inset-0 z-[250] flex items-end" onClick={() => { setShowPlaylistMenu(false); setPendingTrack(null); }}>
           <div className="absolute inset-0 bg-black/60 backdrop-blur-md" />
           <div
-            className="relative w-full rounded-t-3xl p-6 flex flex-col gap-4 z-10"
+            className="relative w-full max-w-lg mx-auto rounded-t-3xl p-6 flex flex-col gap-4 z-10"
             style={{
               background: 'rgba(16, 14, 24, 0.92)',
               backdropFilter: 'blur(32px) saturate(180%)',
@@ -163,10 +154,10 @@ export default function GlobalPlayer() {
           <div className="absolute inset-0 bg-gradient-to-b from-black/40 via-black/20 to-black/80" />
 
           {/* Content */}
-          <div className="relative z-10 flex flex-col h-full px-6 pt-safe-top pb-safe-bottom" style={{ paddingTop: 'max(env(safe-area-inset-top), 20px)', paddingBottom: 'max(env(safe-area-inset-bottom), 24px)' }}>
+          <div className="relative z-10 flex flex-col h-full max-w-xl w-full mx-auto px-6 pt-safe-top pb-safe-bottom" style={{ paddingTop: 'max(env(safe-area-inset-top), 20px)', paddingBottom: 'max(env(safe-area-inset-bottom), 24px)' }}>
 
             {/* Top bar */}
-            <div className="flex items-center justify-between mb-6">
+            <div className="flex items-center justify-between mb-4 sm:mb-6 flex-shrink-0">
               <button onClick={closeNowPlaying} className="w-10 h-10 flex items-center justify-center rounded-full" style={{ background: 'rgba(255,255,255,0.08)' }}>
                 <span className="material-symbols-outlined text-white text-xl">keyboard_arrow_down</span>
               </button>
@@ -183,9 +174,9 @@ export default function GlobalPlayer() {
             </div>
 
             {/* Album art */}
-            <div className="flex justify-center mb-8">
+            <div className="flex justify-center mb-5 sm:mb-7 flex-shrink-0">
               <div
-                className="w-64 h-64 sm:w-72 sm:h-72 rounded-3xl overflow-hidden shadow-2xl"
+                className="w-44 h-44 sm:w-64 sm:h-64 rounded-3xl overflow-hidden shadow-2xl"
                 style={{ boxShadow: '0 24px 80px rgba(0,0,0,0.6), 0 0 0 1px rgba(255,255,255,0.08)' }}
               >
                 <img
@@ -197,22 +188,26 @@ export default function GlobalPlayer() {
             </div>
 
             {/* Track info */}
-            <div className="flex items-start justify-between mb-6">
+            <div className="flex items-start justify-between mb-4 sm:mb-5 flex-shrink-0">
               <div className="flex-1 min-w-0">
-                <h2 className="text-white text-2xl font-black leading-tight truncate">{currentTrack.title}</h2>
-                <p className="text-white/50 text-base font-semibold truncate mt-0.5">{currentTrack.artist}</p>
+                <h2 className="text-white text-xl sm:text-2xl font-black leading-tight truncate">{currentTrack.title}</h2>
+                <p className="text-white/50 text-sm sm:text-base font-semibold truncate mt-0.5">{currentTrack.artist}</p>
               </div>
               <button
                 onClick={() => handleDownload(currentTrack)}
-                className="w-10 h-10 flex items-center justify-center rounded-full flex-shrink-0 ml-3"
+                disabled={downloading}
+                className="w-10 h-10 flex items-center justify-center rounded-full flex-shrink-0 ml-3 disabled:opacity-50"
                 style={{ background: 'rgba(255,255,255,0.08)' }}
+                title="Download & save offline"
               >
-                <span className="material-symbols-outlined text-white/70 text-xl" style={{ fontVariationSettings: "'FILL' 0" }}>download</span>
+                <span className="material-symbols-outlined text-white/70 text-xl" style={{ fontVariationSettings: "'FILL' 0" }}>
+                  {downloading ? 'hourglass_top' : 'download'}
+                </span>
               </button>
             </div>
 
             {/* Progress bar */}
-            <div className="mb-1">
+            <div className="mb-1 flex-shrink-0">
               <div className="w-full relative h-5 flex items-center group cursor-pointer">
                 <div className="absolute left-0 right-0 h-1 bg-white/15 rounded-full pointer-events-none" />
                 <div className="absolute left-0 h-1 rounded-full bg-[#D2EA7C] pointer-events-none" style={{ width: `${pct}%` }} />
@@ -236,7 +231,7 @@ export default function GlobalPlayer() {
             </div>
 
             {/* Main controls */}
-            <div className="flex items-center justify-between mt-2 mb-6">
+            <div className="flex items-center justify-between mt-1 mb-4 sm:mb-6 flex-shrink-0">
               <button onClick={toggleShuffle} className={`p-2 transition-colors ${isShuffle ? 'text-[#D2EA7C]' : 'text-white/40'}`}>
                 <span className="material-symbols-outlined text-2xl">shuffle</span>
               </button>
@@ -268,11 +263,10 @@ export default function GlobalPlayer() {
 
             {/* Lyrics / Caption section */}
             <div
-              className="flex-1 rounded-2xl overflow-hidden flex flex-col"
+              className="flex-1 rounded-2xl overflow-hidden flex flex-col min-h-[120px]"
               style={{
                 background: 'rgba(255,255,255,0.05)',
                 border: '1px solid rgba(255,255,255,0.08)',
-                minHeight: 0,
               }}
             >
               <div className="px-4 pt-3 pb-2 flex items-center gap-2 border-b border-white/5">
@@ -304,7 +298,7 @@ export default function GlobalPlayer() {
 
       {/* ── Mini Player bar (always visible) ───────────────────── */}
       <div
-        className="fixed bottom-[65px] left-0 right-0 z-[60] flex flex-col gap-0 cursor-pointer"
+        className="fixed bottom-[65px] md:bottom-0 left-0 md:left-64 right-0 z-[60] flex flex-col gap-0 cursor-pointer"
         style={{
           background: 'rgba(10, 10, 18, 0.88)',
           backdropFilter: 'blur(30px) saturate(200%)',

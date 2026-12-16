@@ -1,4 +1,4 @@
-import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import { useState, useEffect, useRef } from 'react';
 import clsx from 'clsx';
 import Logo from './Logo';
@@ -13,11 +13,8 @@ const NAV_ITEMS = [
   { name: 'Profile', path: '/profile',  icon: 'person'        },
 ];
 
-const BRAND = '#D2EA7C'; // Banana yellow
-
 export default function Layout() {
   const location = useLocation();
-  const navigate = useNavigate();
   const isDiscover = location.pathname === '/discover' || location.pathname === '/';
   const lastBackPress = useRef<number>(0);
   const [backToast, setBackToast] = useState(false);
@@ -35,19 +32,19 @@ export default function Layout() {
     fetchProfile();
   }, [location.pathname]);
 
-  // Double-back-to-quit
+  // Double-back-to-quit only when on Discover root
   useEffect(() => {
+    if (location.pathname !== '/discover' && location.pathname !== '/') return;
+
     const handlePopState = () => {
-      if (location.pathname === '/discover' || location.pathname === '/') {
-        const now = Date.now();
-        if (now - lastBackPress.current < 2000) {
-          window.history.go(-(window.history.length));
-        } else {
-          lastBackPress.current = now;
-          setBackToast(true);
-          setTimeout(() => setBackToast(false), 2000);
-          window.history.pushState(null, '', window.location.href);
-        }
+      const now = Date.now();
+      if (now - lastBackPress.current < 2000) {
+        window.history.go(-(window.history.length));
+      } else {
+        lastBackPress.current = now;
+        setBackToast(true);
+        setTimeout(() => setBackToast(false), 2000);
+        window.history.pushState(null, '', window.location.href);
       }
     };
     window.history.pushState(null, '', window.location.href);

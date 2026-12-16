@@ -205,7 +205,7 @@ export default function Profile({ session }: { session?: Session | null }) {
                 <button 
                   onClick={handleSave}
                   disabled={saveLoading}
-                  className="flex-1 py-2 rounded-lg bg-[#D2EA7C] text-white font-bold hover:bg-[#000000]"
+                  className="flex-1 py-2 rounded-lg bg-[#D2EA7C] text-[#16141a] font-bold hover:opacity-90 disabled:opacity-50"
                 >{saveLoading ? 'Saving...' : 'Save'}</button>
               </div>
             </div>
@@ -218,7 +218,7 @@ export default function Profile({ session }: { session?: Session | null }) {
               
               <div className="flex items-center gap-2 bg-[#D2EA7C]/20 text-[#D2EA7C] px-4 py-1.5 rounded-full mb-6 text-sm font-bold border border-[#D2EA7C]/30">
                 <span className="material-symbols-outlined text-sm">mic</span>
-                Fav Singer: {profile?.favorite_singer}
+                Fav Singer: {profile?.favorite_singer || 'Not set'}
               </div>
               
               <div className="flex gap-3">

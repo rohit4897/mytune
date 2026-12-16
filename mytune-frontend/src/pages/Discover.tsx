@@ -2,28 +2,48 @@ import { useState, useEffect, useRef } from 'react';
 import toast from 'react-hot-toast';
 import { supabase } from '../lib/supabase';
 import { usePlayer, Track } from '../context/PlayerContext';
+import { downloadAndCacheTrack } from '../lib/offlineCache';
 
 export default function Discover() {
-  const { queue, currentTrack, loadQueue, playTrack, playQueue, next, toggle, isPlaying, addToQueue, insertNext } = usePlayer();
+  const { queue, currentTrack, loadQueue, playQueue, next, toggle, isPlaying, addToQueue, insertNext } = usePlayer();
   const [loading, setLoading] = useState(true);
   const [likedTracks, setLikedTracks] = useState<Set<string>>(new Set());
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const queueRef = useRef<Track[]>(queue);
+  const currentTrackRef = useRef<Track | null>(currentTrack);
+  const isProgrammaticScrollRef = useRef(false);
+  const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Fetch tracks on mount — use loadQueue (NO auto-play)
+  useEffect(() => { queueRef.current = queue; }, [queue]);
+  useEffect(() => { currentTrackRef.current = currentTrack; }, [currentTrack]);
+
+  // Fetch initial tracks & already-liked track IDs on mount
   useEffect(() => {
     const init = async () => {
       try {
         const { data: { user } } = await supabase.auth.getUser();
-        const singer = user?.user_metadata?.favorite_singer || 'pop';
-        await fetchTracks(singer, 'replace');
+        if (user) {
+          const { data: existingLikes } = await supabase
+            .from('library')
+            .select('track_id')
+            .eq('user_id', user.id);
+          if (existingLikes) {
+            setLikedTracks(new Set(existingLikes.map((r: any) => String(r.track_id))));
+          }
+        }
+        if (queueRef.current.length === 0) {
+          const singer = user?.user_metadata?.favorite_singer || 'pop';
+          await fetchTracks(singer, 'replace');
+        } else {
+          setLoading(false);
+        }
       } catch (err) {
         console.error('Discover init error', err);
         setLoading(false);
       }
     };
 
-    if (queue.length === 0) init();
-    else setLoading(false);
+    init();
   }, []);
 
   const fetchTracks = async (term: string, action: 'replace' | 'append' | 'insertNext' = 'append') => {
@@ -33,20 +53,28 @@ export default function Discover() {
       const data = await res.json();
 
       if (data?.results?.length > 0) {
-        const mapped: Track[] = data.results
-          .map((t: any) => ({
-            id: String(t.trackId),
-            title: t.trackName,
-            artist: t.artistName,
-            cover_url: t.artworkUrl100?.replace('100x100bb', '600x600bb') || '',
-            preview_url: t.previewUrl || '',
-          }))
-          .filter((t: Track) => t.preview_url && t.cover_url);
+        const seen = new Set<string>();
+        const mapped: Track[] = [];
+        for (const t of data.results) {
+          const id = String(t.trackId);
+          const cover = t.artworkUrl100?.replace('100x100bb', '600x600bb') || '';
+          const preview = t.previewUrl || '';
+          if (id && cover && preview && !seen.has(id)) {
+            seen.add(id);
+            mapped.push({
+              id,
+              title: t.trackName,
+              artist: t.artistName,
+              cover_url: cover,
+              preview_url: preview,
+            });
+          }
+        }
 
         const shuffled = [...mapped].sort(() => 0.5 - Math.random());
 
         if (action === 'replace') {
-          loadQueue(shuffled); // ← NO auto-play on first load
+          loadQueue(shuffled);
         } else if (action === 'insertNext') {
           insertNext(shuffled);
         } else {
@@ -63,59 +91,91 @@ export default function Discover() {
   // Sync scroll position when currentTrack changes from GlobalPlayer controls
   useEffect(() => {
     if (currentTrack && scrollContainerRef.current) {
-      const index = queue.findIndex(t => t.id === currentTrack.id);
+      const index = queueRef.current.findIndex(t => t.id === currentTrack.id);
       if (index !== -1) {
-        const slide = scrollContainerRef.current.children[index] as HTMLElement;
+        const slide = scrollContainerRef.current.children[index] as HTMLElement | undefined;
         const container = scrollContainerRef.current;
-        if (Math.abs(container.scrollTop - slide.offsetTop) > 10) {
-          slide?.scrollIntoView({ behavior: 'smooth' });
+        if (slide && Math.abs(container.scrollTop - slide.offsetTop) > 10) {
+          isProgrammaticScrollRef.current = true;
+          if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
+          slide.scrollIntoView({ behavior: 'smooth' });
+          scrollTimerRef.current = setTimeout(() => {
+            isProgrammaticScrollRef.current = false;
+          }, 550);
         }
       }
     }
-  }, [currentTrack]);
+  }, [currentTrack?.id]);
 
-  // IntersectionObserver — change track when user scrolls to a new card
+  // IntersectionObserver — change track when user swipes/scrolls to a new card
   useEffect(() => {
     const container = scrollContainerRef.current;
     if (!container || queue.length === 0) return;
 
     const observer = new IntersectionObserver((entries) => {
-      entries.forEach(entry => {
+      if (isProgrammaticScrollRef.current) return;
+      for (const entry of entries) {
         if (entry.isIntersecting) {
           const trackId = entry.target.getAttribute('data-track-id');
-          if (trackId && currentTrack?.id !== trackId) {
-            const index = queue.findIndex(t => t.id === trackId);
+          if (trackId && currentTrackRef.current?.id !== trackId) {
+            const index = queueRef.current.findIndex(t => t.id === trackId);
             if (index !== -1) {
-               playQueue(queue, index);
+              playQueue(queueRef.current, index);
             }
           }
         }
-      });
-    }, { threshold: 0.90, rootMargin: '0px' });
+      }
+    }, { root: container, threshold: 0.85, rootMargin: '0px' });
 
     Array.from(container.children).forEach(child => observer.observe(child));
     return () => observer.disconnect();
-  }, [queue, currentTrack]);
+  }, [queue, playQueue]);
 
   const handleLike = async (track: Track) => {
-    if (likedTracks.has(track.id)) return;
+    if (likedTracks.has(track.id)) {
+      toast('Already in Liked Songs');
+      return;
+    }
     setLikedTracks(prev => new Set(prev).add(track.id));
 
     const { data: { user } } = await supabase.auth.getUser();
-    if (user) {
-      try {
-        await supabase.from('library').insert({
-          user_id: user.id,
-          track_id: track.id,
-          title: track.title,
-          artist: track.artist,
-          cover_url: track.cover_url,
-          preview_url: track.preview_url,
-        });
-        // Recommend more from this artist (insert after current position)
-        fetchTracks(track.artist, 'insertNext');
-      } catch (e) {
-        console.error('Failed to save track', e);
+    if (!user) return;
+
+    try {
+      const { error } = await supabase.from('library').insert({
+        user_id: user.id,
+        track_id: track.id,
+        title: track.title,
+        artist: track.artist,
+        cover_url: track.cover_url,
+        preview_url: track.preview_url,
+      });
+      if (error) throw error;
+      toast.success('Added to Liked Songs');
+      fetchTracks(track.artist, 'insertNext');
+    } catch (e: any) {
+      setLikedTracks(prev => {
+        const nextSet = new Set(prev);
+        nextSet.delete(track.id);
+        return nextSet;
+      });
+      console.error('Failed to save track', e);
+      toast.error(e?.message || 'Failed to save track');
+    }
+  };
+
+  const handleShare = async (track: Track) => {
+    const shareText = `Listen to ${track.title} by ${track.artist} on MyTune`;
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: track.title, text: shareText });
+      } else if (navigator.clipboard) {
+        await navigator.clipboard.writeText(shareText);
+        toast.success('Track info copied to clipboard!');
+      }
+    } catch (err: any) {
+      if (err?.name !== 'AbortError') {
+        toast.error('Could not share track');
       }
     }
   };
@@ -136,7 +196,6 @@ export default function Discover() {
       </div>
     );
   }
-
 
   return (
     <div
@@ -177,7 +236,7 @@ export default function Discover() {
 
             {/* Bottom info row */}
             <div className="absolute bottom-0 left-0 right-0 px-4 pb-[140px] md:pb-[90px] flex flex-row items-end justify-between gap-2 pointer-events-none">
-              
+
               {/* Left: Track info + controls */}
               <div className="flex-1 min-w-0 flex flex-col gap-2 pointer-events-auto">
                 <h2 className="text-xl sm:text-2xl font-black text-white leading-tight" style={{ textShadow: '0 2px 8px rgba(0,0,0,0.8)' }}>
@@ -266,21 +325,10 @@ export default function Discover() {
                   <button
                     onClick={async () => {
                       try {
-                        const { getCachedAudioUrl } = await import('../lib/offlineCache');
-                        const offlineUrl = await getCachedAudioUrl({
-                          id: track.id,
-                          title: track.title,
-                          artist: track.artist,
-                          preview_url: track.preview_url,
-                        });
-                        const a = document.createElement('a');
-                        a.href = offlineUrl;
-                        a.download = `${track.title} - ${track.artist}.mp3`;
-                        document.body.appendChild(a);
-                        a.click();
-                        document.body.removeChild(a);
-                      } catch (e) {
-                        toast('Download failed');
+                        const result = await downloadAndCacheTrack(track);
+                        toast.success(result === 'downloaded' ? 'Saved offline & downloaded ✓' : 'Opened audio stream');
+                      } catch {
+                        toast.error('Download failed');
                       }
                     }}
                     className="w-11 h-11 rounded-full flex items-center justify-center active:scale-90 transition-transform"
@@ -294,7 +342,7 @@ export default function Discover() {
                 {/* Share */}
                 <div className="flex flex-col items-center gap-0.5">
                   <button
-                    onClick={() => navigator.share?.({ title: track.title, text: `Listen to ${track.title} by ${track.artist} on MyTune` })}
+                    onClick={() => handleShare(track)}
                     className="w-11 h-11 rounded-full flex items-center justify-center active:scale-90 transition-transform"
                     style={{ background: 'rgba(255,255,255,0.1)', backdropFilter: 'blur(12px)', border: '1px solid rgba(255,255,255,0.12)' }}
                   >

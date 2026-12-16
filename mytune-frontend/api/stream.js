@@ -1,59 +1,163 @@
-const { Innertube, UniversalCache, Platform } = require('youtubei.js');
+import { Innertube, UniversalCache, Platform } from 'youtubei.js';
 
-// Required to bypass Vercel/Node environment deciphering issues
-Platform.shim.eval = async (code) => {
-  const script = typeof code === 'string' ? code : code.output;
-  return new Function(script)();
+// Required in Vercel/serverless Node environments for signature & n-param deciphering
+Platform.shim.eval = async (data, env) => {
+  const properties = [];
+  if (env?.n) {
+    properties.push(`n: exportedVars.nFunction(${JSON.stringify(env.n)})`);
+  }
+  if (env?.sig) {
+    properties.push(`sig: exportedVars.sigFunction(${JSON.stringify(env.sig)})`);
+  }
+  const script = typeof data === 'string' ? data : data.output;
+  const code = `${script}\nreturn { ${properties.join(', ')} }`;
+  return new Function(code)();
 };
 
 let yt = null;
 
+async function getInnertube() {
+  if (!yt) {
+    yt = await Innertube.create({
+      cache: new UniversalCache(false),
+      generate_session_locally: true,
+    });
+  }
+  return yt;
+}
+
+function extractFirstVideoId(searchResults) {
+  const candidates = [
+    ...(searchResults?.songs?.contents || []),
+    ...(searchResults?.results || []),
+    ...(searchResults?.contents?.[0]?.contents || []),
+  ];
+  for (const item of candidates) {
+    const id = item?.id || item?.video_id;
+    if (typeof id === 'string' && id.length > 0) {
+      return id;
+    }
+  }
+  return null;
+}
+
+function pickBestAudioFormat(info) {
+  const streamingData = info?.streaming_data;
+  const adaptiveFormats = streamingData?.adaptive_formats || [];
+  const audioFormats = adaptiveFormats.filter((f) => f.has_audio && !f.has_video);
+
+  // Prefer MP4/AAC (mp4a) because iOS Safari and Android WebViews play it reliably
+  const mp4Audio = audioFormats
+    .filter((f) => (f.mime_type || '').includes('audio/mp4'))
+    .sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0))[0];
+
+  if (mp4Audio) return mp4Audio;
+
+  try {
+    return info.chooseFormat({ type: 'audio', quality: 'best' });
+  } catch {
+    return audioFormats.sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0))[0] || null;
+  }
+}
+
+async function resolveAudioUrl(client, videoId) {
+  let info;
+  try {
+    info = await client.music.getInfo(videoId);
+  } catch {
+    info = await client.getBasicInfo(videoId);
+  }
+
+  const format = pickBestAudioFormat(info);
+  if (!format) {
+    return null;
+  }
+
+  const url = format.decipher
+    ? await format.decipher(client.session.player)
+    : format.url;
+
+  return {
+    url,
+    mimeType: format.mime_type || 'audio/mp4',
+  };
+}
+
 export default async function handler(req, res) {
-  // CORS Headers
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET,OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Range,Content-Type');
 
   if (req.method === 'OPTIONS') {
     res.status(200).end();
     return;
   }
 
-  const query = req.query.q;
-  if (!query) {
-    return res.status(400).json({ error: 'Missing query param ?q=' });
+  const query = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+  const videoIdParam = typeof req.query.v === 'string' ? req.query.v.trim() : '';
+  const shouldProxy = req.query.proxy === '1';
+
+  if (!query && !videoIdParam) {
+    return res.status(400).json({ error: 'Missing query param ?q= or ?v=' });
   }
 
   try {
-    if (!yt) {
-      yt = await Innertube.create({ 
-        cache: new UniversalCache(false),
-        generate_session_locally: true
-      });
+    const client = await getInnertube();
+    let videoId = videoIdParam;
+
+    if (!videoId && query) {
+      let searchResults;
+      try {
+        searchResults = await client.music.search(query, { type: 'song' });
+        videoId = extractFirstVideoId(searchResults);
+      } catch {
+        videoId = null;
+      }
+
+      if (!videoId) {
+        const videoSearch = await client.search(query, { type: 'video' });
+        videoId = extractFirstVideoId(videoSearch);
+      }
     }
 
-    const searchResults = await yt.music.search(query, { type: 'song' });
-    const firstSong = searchResults.songs?.[0] || searchResults.contents?.[0]?.contents?.[0];
-
-    if (!firstSong || !firstSong.id) {
+    if (!videoId) {
       return res.status(404).json({ error: 'Song not found on YouTube Music' });
     }
 
-    const info = await yt.music.getInfo(firstSong.id);
-    const format = info.chooseFormat({ type: 'audio', quality: 'best' });
-
-    if (!format) {
+    const resolved = await resolveAudioUrl(client, videoId);
+    if (!resolved?.url) {
       return res.status(404).json({ error: 'No audio format found' });
     }
 
-    // Decipher the URL so the frontend can stream it directly from Google's servers
-    const url = format.has_signature 
-      ? await format.decipher(yt.session.player) 
-      : (format.url || await format.decipher(yt.session.player));
-    
-    res.status(200).json({ url });
+    if (shouldProxy) {
+      const upstreamHeaders = {};
+      if (req.headers.range) {
+        upstreamHeaders.Range = req.headers.range;
+      }
+      const upstream = await fetch(resolved.url, { headers: upstreamHeaders });
+      if (!upstream.ok && upstream.status !== 206) {
+        return res.status(upstream.status).json({ error: 'Upstream audio stream failed' });
+      }
+      res.status(upstream.status);
+      res.setHeader('Content-Type', upstream.headers.get('content-type') || resolved.mimeType);
+      const contentLength = upstream.headers.get('content-length');
+      const contentRange = upstream.headers.get('content-range');
+      const acceptRanges = upstream.headers.get('accept-ranges');
+      if (contentLength) res.setHeader('Content-Length', contentLength);
+      if (contentRange) res.setHeader('Content-Range', contentRange);
+      if (acceptRanges) res.setHeader('Accept-Ranges', acceptRanges);
+      const buf = Buffer.from(await upstream.arrayBuffer());
+      return res.send(buf);
+    }
 
+    res.status(200).json({
+      url: resolved.url,
+      videoId,
+      mimeType: resolved.mimeType,
+    });
   } catch (error) {
-    console.error('API Error:', error.message);
-    res.status(500).json({ error: error.message });
+    console.error('API Error:', error?.message || error);
+    yt = null;
+    res.status(500).json({ error: error?.message || 'Failed to fetch audio stream' });
   }
 }

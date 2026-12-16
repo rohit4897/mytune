@@ -22,7 +22,7 @@ app.get('/api/stream/:videoId', async (req, res) => {
 
     if (format) {
        // Using decipher to get the usable URL if possible
-       const url = format.decipher(yt.session.player);
+       const url = await format.decipher(yt.session.player);
        res.json({ url });
     } else {
        res.status(404).json({ error: 'Audio stream not found' });
