@@ -1,12 +1,16 @@
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || 'https://placeholder.supabase.co';
-const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY || 'placeholder-key';
+const DEFAULT_SUPABASE_URL = 'https://spjpsmfqavcvckiouxvw.supabase.co';
+const DEFAULT_SUPABASE_ANON_KEY =
+  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNwanBzbWZxYXZjdmNraW91eHZ3Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTc0MzAwMzMsImV4cCI6MjExMzAwNjAzM30.E4gAprDiUX2k0RzGkW2MBKr6IiBCglXtheJpy1Upd-8';
+
+const supabaseUrl = (import.meta.env.VITE_SUPABASE_URL || DEFAULT_SUPABASE_URL).replace(/\/rest\/v1\/?$/, '').replace(/\/$/, '');
+const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY || DEFAULT_SUPABASE_ANON_KEY;
 
 export let isSupabaseConfigured = Boolean(
-  import.meta.env.VITE_SUPABASE_URL && 
-  import.meta.env.VITE_SUPABASE_URL.startsWith('http') &&
-  import.meta.env.VITE_SUPABASE_ANON_KEY
+  supabaseUrl &&
+  supabaseUrl.startsWith('http') &&
+  supabaseAnonKey
 );
 
 if (!isSupabaseConfigured) {

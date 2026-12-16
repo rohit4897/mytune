@@ -43,44 +43,76 @@ function extractFirstVideoId(searchResults) {
 
 function pickBestAudioFormat(info) {
   const streamingData = info?.streaming_data;
-  const adaptiveFormats = streamingData?.adaptive_formats || [];
-  const audioFormats = adaptiveFormats.filter((f) => f.has_audio && !f.has_video);
+  if (!streamingData) return null;
+
+  const adaptiveFormats = streamingData.adaptive_formats || [];
+  const audioOnly = adaptiveFormats.filter((f) => f.has_audio && !f.has_video);
 
   // Prefer MP4/AAC (mp4a) because iOS Safari and Android WebViews play it reliably
-  const mp4Audio = audioFormats
+  const mp4Audio = audioOnly
     .filter((f) => (f.mime_type || '').includes('audio/mp4'))
     .sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0))[0];
-
   if (mp4Audio) return mp4Audio;
+
+  if (audioOnly.length > 0) {
+    return audioOnly.sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0))[0];
+  }
+
+  // Fallback to combined formats (e.g. mp4 itag 18) if adaptive audio isn't returned
+  const combined = (streamingData.formats || []).filter((f) => f.has_audio);
+  if (combined.length > 0) {
+    return combined.sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0))[0];
+  }
 
   try {
     return info.chooseFormat({ type: 'audio', quality: 'best' });
   } catch {
-    return audioFormats.sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0))[0] || null;
+    return null;
   }
 }
 
 async function resolveAudioUrl(client, videoId) {
-  let info;
-  try {
-    info = await client.music.getInfo(videoId);
-  } catch {
-    info = await client.getBasicInfo(videoId);
+  const attempts = [
+    () => client.getBasicInfo(videoId, { client: 'IOS' }),
+    () => client.getBasicInfo(videoId, { client: 'ANDROID' }),
+    () => client.getBasicInfo(videoId, { client: 'TV' }),
+    () => client.getBasicInfo(videoId, { client: 'TV_EMBEDDED' }),
+    () => client.music.getInfo(videoId),
+    () => client.getBasicInfo(videoId),
+  ];
+
+  let lastReason = 'No audio format found';
+
+  for (const attempt of attempts) {
+    try {
+      const info = await attempt();
+      const format = pickBestAudioFormat(info);
+      if (format) {
+        const url = format.decipher
+          ? await format.decipher(client.session.player)
+          : format.url;
+        if (url) {
+          return {
+            url,
+            mimeType: format.mime_type || 'audio/mp4',
+          };
+        }
+      }
+      if (info?.streaming_data?.hls_manifest_url) {
+        return {
+          url: info.streaming_data.hls_manifest_url,
+          mimeType: 'application/x-mpegURL',
+        };
+      }
+      if (info?.playability_status?.reason) {
+        lastReason = info.playability_status.reason;
+      }
+    } catch (e) {
+      lastReason = e?.message || lastReason;
+    }
   }
 
-  const format = pickBestAudioFormat(info);
-  if (!format) {
-    return null;
-  }
-
-  const url = format.decipher
-    ? await format.decipher(client.session.player)
-    : format.url;
-
-  return {
-    url,
-    mimeType: format.mime_type || 'audio/mp4',
-  };
+  return { error: lastReason };
 }
 
 export default async function handler(req, res) {
@@ -126,7 +158,7 @@ export default async function handler(req, res) {
 
     const resolved = await resolveAudioUrl(client, videoId);
     if (!resolved?.url) {
-      return res.status(404).json({ error: 'No audio format found' });
+      return res.status(404).json({ error: resolved?.error || 'No audio format found', videoId });
     }
 
     if (shouldProxy) {
