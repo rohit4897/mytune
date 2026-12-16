@@ -6,6 +6,15 @@ import AddToPlaylistModal from '../components/AddToPlaylistModal';
 import { fetchAudiusTrending, searchAllMusic } from '../lib/musicApi';
 
 const GENRES = ['Trending', 'Pop', 'Hip-Hop/Rap', 'Electronic', 'R&B/Soul', 'Lo-Fi', 'Rock'];
+const QUICK_LANG_CHIPS = [
+  { label: 'Hindi Hits', query: 'Hindi top hits songs' },
+  { label: 'Telugu Hits', query: 'Telugu top songs' },
+  { label: 'Tamil Hits', query: 'Tamil top songs' },
+  { label: 'Punjabi Hits', query: 'Punjabi top songs' },
+  { label: 'English Hits', query: 'English pop top hits' },
+  { label: 'K-Pop', query: 'K-Pop hits' },
+  { label: 'Chill / Lo-Fi', query: 'Lofi chill beats' },
+];
 
 function formatDuration(sec?: number) {
   if (!sec || !Number.isFinite(sec)) return null;
@@ -195,6 +204,24 @@ export default function Search() {
             </button>
           )}
         </div>
+
+        {/* Quick language & mood chips */}
+        <div className="flex gap-2 overflow-x-auto no-scrollbar pt-3">
+          {QUICK_LANG_CHIPS.map(chip => (
+            <button
+              key={chip.label}
+              type="button"
+              onClick={() => setQuery(chip.query)}
+              className={`flex-shrink-0 px-3.5 py-1.5 rounded-full text-xs font-bold transition-all active:scale-95 ${
+                query === chip.query
+                  ? 'bg-[#D2EA7C] text-black'
+                  : 'bg-white/10 text-white/75 hover:bg-white/15 hover:text-white'
+              }`}
+            >
+              {chip.label}
+            </button>
+          ))}
+        </div>
       </div>
 
       {query.trim() ? (
@@ -224,11 +251,15 @@ export default function Search() {
                       <p className={`text-sm font-bold truncate ${isCurrent ? 'text-[#D2EA7C]' : 'text-white group-hover:text-[#D2EA7C] transition-colors'}`}>{track.title}</p>
                       <div className="flex items-center gap-1.5">
                         <p className="text-xs text-white/50 truncate">{track.artist}</p>
-                        {track.duration && (
-                          <span className={`text-[10px] font-bold px-1.5 rounded flex-shrink-0 ${
-                            track.source === 'audius' || track.duration > 45 ? 'bg-[#D2EA7C]/20 text-[#D2EA7C]' : 'bg-white/10 text-white/50'
-                          }`}>
-                            {track.source === 'audius' || track.duration > 45 ? formatDuration(track.duration) : '30s'}
+                        {track.duration ? (
+                          <span className="text-[10px] font-bold px-1.5 rounded flex-shrink-0 bg-[#D2EA7C]/20 text-[#D2EA7C]">
+                            {track.source === 'youtube' || track.source === 'audius' || track.duration > 45
+                              ? `FULL • ${formatDuration(track.duration)}`
+                              : 'FULL'}
+                          </span>
+                        ) : (
+                          <span className="text-[10px] font-bold px-1.5 rounded flex-shrink-0 bg-[#D2EA7C]/20 text-[#D2EA7C]">
+                            FULL
                           </span>
                         )}
                       </div>

@@ -12,6 +12,7 @@ const metaStore = localforage.createInstance({
 });
 
 const DEFAULT_API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
+const HOSTED_FALLBACK_API = 'https://mytune-gamma.vercel.app';
 const objectUrlCache = new Map<string, string>();
 
 export const CUSTOM_SERVER_KEY = 'mytune_custom_api_base';
@@ -21,11 +22,26 @@ export interface AudioResolution {
   fallbackUrl: string;
   proxyUrl?: string;
   isOfflineCached: boolean;
+  isDirectFull: boolean;
 }
 
 export function getCustomApiBase(): string {
   try {
-    return (localStorage.getItem(CUSTOM_SERVER_KEY) || DEFAULT_API_BASE).replace(/\/$/, '');
+    const stored = (localStorage.getItem(CUSTOM_SERVER_KEY) || '').trim().replace(/\/$/, '');
+    if (stored) return stored;
+    if (DEFAULT_API_BASE) return DEFAULT_API_BASE;
+    // On GitHub Pages or Capacitor native, relative /api/stream doesn't exist — use hosted Vercel API
+    if (typeof window !== 'undefined') {
+      const host = window.location.hostname;
+      if (
+        window.location.protocol === 'capacitor:' ||
+        window.location.protocol === 'file:' ||
+        host.endsWith('github.io')
+      ) {
+        return HOSTED_FALLBACK_API;
+      }
+    }
+    return '';
   } catch {
     return DEFAULT_API_BASE;
   }
@@ -79,6 +95,7 @@ export const resolveAudioSource = async (track: {
         url: blobUrl,
         fallbackUrl: track.preview_url,
         isOfflineCached: true,
+        isDirectFull: true,
       };
     }
 
@@ -88,38 +105,47 @@ export const resolveAudioSource = async (track: {
         url: track.preview_url,
         fallbackUrl: track.preview_url,
         isOfflineCached: false,
+        isDirectFull: true,
       };
     }
 
-    // For non-direct tracks (e.g. iTunes metadata), check custom personal server or /api/stream
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 6000);
-    try {
-      const searchRes = await fetch(
-        getApiUrl(`/api/stream?q=${encodeURIComponent(`${track.title} ${track.artist}`)}`),
-        { signal: controller.signal }
-      );
-      if (searchRes.ok) {
-        const data = await searchRes.json();
-        if (data?.url) {
-          return {
-            url: data.url,
-            fallbackUrl: track.preview_url,
-            proxyUrl: data.videoId ? getApiUrl(`/api/stream?v=${encodeURIComponent(data.videoId)}&proxy=1`) : undefined,
-            isOfflineCached: false,
-          };
+    // If user configured a Personal Stream Server (e.g. local mytune-node-backend), try resolving full MP3/M4A
+    const apiBase = getCustomApiBase();
+    const hasPersonalServer = Boolean(
+      typeof localStorage !== 'undefined' && localStorage.getItem(CUSTOM_SERVER_KEY)?.trim()
+    );
+    if (hasPersonalServer && apiBase) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 6000);
+      try {
+        const searchRes = await fetch(
+          `${apiBase}/api/stream?q=${encodeURIComponent(`${track.title} ${track.artist}`)}`,
+          { signal: controller.signal }
+        );
+        if (searchRes.ok) {
+          const data = await searchRes.json();
+          if (data?.url) {
+            return {
+              url: data.url,
+              fallbackUrl: track.preview_url,
+              proxyUrl: data.videoId ? `${apiBase}/api/stream?v=${encodeURIComponent(data.videoId)}&proxy=1` : undefined,
+              isOfflineCached: false,
+              isDirectFull: true,
+            };
+          }
         }
+      } catch {
+        // Fall through to YouTube IFrame / preview fallback
+      } finally {
+        clearTimeout(timer);
       }
-    } catch {
-      // Fall back cleanly to preview URL when API is unavailable
-    } finally {
-      clearTimeout(timer);
     }
 
     return {
       url: track.preview_url,
       fallbackUrl: track.preview_url,
       isOfflineCached: false,
+      isDirectFull: false,
     };
   } catch (err) {
     console.error('Offline cache error:', err);
@@ -127,8 +153,39 @@ export const resolveAudioSource = async (track: {
       url: track.preview_url,
       fallbackUrl: track.preview_url,
       isOfflineCached: false,
+      isDirectFull: false,
     };
   }
+};
+
+export const resolveYouTubeVideoIds = async (track: {
+  id: string;
+  title: string;
+  artist: string;
+}): Promise<string[]> => {
+  const candidates: string[] = [];
+  if (track.id.startsWith('yt-') && track.id.length > 3) {
+    candidates.push(track.id.slice(3));
+  }
+
+  try {
+    const res = await fetch(
+      getApiUrl(`/api/stream?mode=search&q=${encodeURIComponent(`${track.title} ${track.artist}`)}`),
+      { signal: AbortSignal.timeout(6500) }
+    );
+    if (res.ok) {
+      const data = await res.json();
+      for (const vid of data?.videoIds || []) {
+        if (typeof vid === 'string' && !candidates.includes(vid)) {
+          candidates.push(vid);
+        }
+      }
+    }
+  } catch {
+    // Return any direct ID we had
+  }
+
+  return candidates;
 };
 
 export const getCachedAudioUrl = async (track: {
@@ -209,6 +266,14 @@ export const downloadAndCacheTrack = async (track: Track): Promise<'downloaded' 
     }
   }
 
-  window.open(resolved.fallbackUrl || resolved.url, '_blank', 'noopener,noreferrer');
-  return 'opened';
+  const fallback = resolved.fallbackUrl || resolved.url;
+  if (fallback) {
+    window.open(fallback, '_blank', 'noopener,noreferrer');
+    return 'opened';
+  }
+  if (track.id.startsWith('yt-')) {
+    window.open(`https://music.youtube.com/watch?v=${encodeURIComponent(track.id.slice(3))}`, '_blank', 'noopener,noreferrer');
+    return 'opened';
+  }
+  throw new Error('No downloadable stream available for this track');
 };

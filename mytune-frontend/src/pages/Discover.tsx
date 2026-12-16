@@ -217,14 +217,8 @@ export default function Discover() {
               {/* Left: Track info + controls */}
               <div className="flex-1 min-w-0 flex flex-col gap-2 pointer-events-auto">
                 <div className="flex items-center gap-2">
-                  <span className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full uppercase tracking-wider ${
-                    track.source === 'audius' || (track.duration && track.duration > 45)
-                      ? 'bg-[#D2EA7C]/20 text-[#D2EA7C] border border-[#D2EA7C]/30'
-                      : 'bg-white/15 text-white/75'
-                  }`}>
-                    {track.source === 'audius' || (track.duration && track.duration > 45)
-                      ? `FULL${formatDur(track.duration) ? ` • ${formatDur(track.duration)}` : ''}`
-                      : '30S PREVIEW'}
+                  <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full uppercase tracking-wider bg-[#D2EA7C]/20 text-[#D2EA7C] border border-[#D2EA7C]/30">
+                    {`FULL${formatDur(track.duration) && (track.source === 'youtube' || track.source === 'audius' || track.source === 'custom') ? ` • ${formatDur(track.duration)}` : ''}`}
                   </span>
                 </div>
                 <h2 className="text-xl sm:text-2xl font-black text-white leading-tight" style={{ textShadow: '0 2px 8px rgba(0,0,0,0.8)' }}>

@@ -26,19 +26,45 @@ async function getInnertube() {
   return yt;
 }
 
-function extractFirstVideoId(searchResults) {
+function extractSearchItems(searchResults, limit = 10) {
   const candidates = [
     ...(searchResults?.songs?.contents || []),
     ...(searchResults?.results || []),
     ...(searchResults?.contents?.[0]?.contents || []),
   ];
+  const seen = new Set();
+  const items = [];
   for (const item of candidates) {
     const id = item?.id || item?.video_id;
-    if (typeof id === 'string' && id.length > 0) {
-      return id;
-    }
+    if (typeof id !== 'string' || id.length === 0 || seen.has(id)) continue;
+    seen.add(id);
+
+    const title =
+      (typeof item?.title === 'string' ? item.title : item?.title?.text) ||
+      item?.name ||
+      'Unknown Track';
+    const artist =
+      (Array.isArray(item?.artists) && item.artists.map((a) => a?.name).filter(Boolean).join(', ')) ||
+      item?.author?.name ||
+      'YouTube Music';
+    const thumbs = item?.thumbnails || item?.thumbnail?.contents || [];
+    const rawThumb = thumbs[thumbs.length - 1]?.url || thumbs[0]?.url || `https://i.ytimg.com/vi/${id}/hqdefault.jpg`;
+    const duration = typeof item?.duration?.seconds === 'number' ? item.duration.seconds : undefined;
+
+    items.push({
+      videoId: id,
+      title: String(title).trim(),
+      artist: String(artist).trim(),
+      cover_url: rawThumb,
+      duration,
+    });
+    if (items.length >= limit) break;
   }
-  return null;
+  return items;
+}
+
+function extractFirstVideoId(searchResults) {
+  return extractSearchItems(searchResults, 1)[0]?.videoId || null;
 }
 
 function pickBestAudioFormat(info) {
@@ -127,6 +153,7 @@ export default async function handler(req, res) {
 
   const query = typeof req.query.q === 'string' ? req.query.q.trim() : '';
   const videoIdParam = typeof req.query.v === 'string' ? req.query.v.trim() : '';
+  const mode = typeof req.query.mode === 'string' ? req.query.mode.trim() : '';
   const shouldProxy = req.query.proxy === '1';
 
   if (!query && !videoIdParam) {
@@ -135,6 +162,36 @@ export default async function handler(req, res) {
 
   try {
     const client = await getInnertube();
+
+    if (mode === 'search' && query) {
+      let tracks = [];
+      try {
+        const musicRes = await client.music.search(query, { type: 'song' });
+        tracks = extractSearchItems(musicRes, 10);
+      } catch {
+        tracks = [];
+      }
+
+      if (tracks.length < 5) {
+        try {
+          const videoRes = await client.search(`${query} audio`, { type: 'video' });
+          const more = extractSearchItems(videoRes, 10);
+          const seen = new Set(tracks.map((t) => t.videoId));
+          for (const m of more) {
+            if (!seen.has(m.videoId)) {
+              seen.add(m.videoId);
+              tracks.push(m);
+            }
+          }
+        } catch {}
+      }
+
+      return res.status(200).json({
+        tracks: tracks.slice(0, 12),
+        videoIds: tracks.slice(0, 8).map((t) => t.videoId),
+      });
+    }
+
     let videoId = videoIdParam;
 
     if (!videoId && query) {

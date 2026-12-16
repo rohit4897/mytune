@@ -1,3 +1,5 @@
+import { getCustomApiBase } from './offlineCache';
+
 export interface Track {
   id: string;
   title: string;
@@ -6,7 +8,7 @@ export interface Track {
   preview_url: string;
   lyrics?: string;
   duration?: number;
-  source?: 'audius' | 'itunes' | 'custom';
+  source?: 'audius' | 'itunes' | 'youtube' | 'custom';
 }
 
 const AUDIUS_BASE = 'https://api.audius.co/v1';
@@ -118,25 +120,55 @@ export async function searchITunesTracks(query: string, limit = 20): Promise<Tra
   }
 }
 
+export async function searchYouTubeMusic(query: string): Promise<Track[]> {
+  if (!query.trim()) return [];
+  try {
+    const apiBase = getCustomApiBase();
+    const res = await fetch(
+      `${apiBase}/api/stream?mode=search&q=${encodeURIComponent(query.trim())}`,
+      { signal: AbortSignal.timeout(7000) }
+    );
+    if (!res.ok) return [];
+    const data = await res.json();
+    const mapped: Track[] = [];
+    for (const item of data?.tracks || []) {
+      if (!item?.videoId || !item?.title) continue;
+      mapped.push({
+        id: `yt-${item.videoId}`,
+        title: String(item.title).trim(),
+        artist: String(item.artist || 'YouTube Music').trim(),
+        cover_url: item.cover_url || `https://i.ytimg.com/vi/${item.videoId}/hqdefault.jpg`,
+        preview_url: '',
+        duration: typeof item.duration === 'number' ? item.duration : undefined,
+        source: 'youtube',
+      });
+    }
+    return dedupeTracks(mapped);
+  } catch {
+    return [];
+  }
+}
+
 export async function fetchDiscoverTracks(favoriteSinger: string): Promise<Track[]> {
-  const [singerAudius, trendingAudius] = await Promise.all([
-    searchAudiusTracks(favoriteSinger, 18),
-    fetchAudiusTrending(undefined, 20),
+  const singerQuery = favoriteSinger?.trim() || 'pop';
+  const [ytSinger, itunesSinger, audiusSinger, audiusTrending] = await Promise.all([
+    searchYouTubeMusic(`${singerQuery} song`),
+    searchITunesTracks(singerQuery, 15),
+    searchAudiusTracks(singerQuery, 8),
+    fetchAudiusTrending(undefined, 8),
   ]);
 
-  const fullLength = dedupeTracks([...singerAudius, ...trendingAudius]).sort(() => 0.5 - Math.random());
-  if (fullLength.length >= 10) {
-    return fullLength;
-  }
-
-  const itunesFallback = await searchITunesTracks(favoriteSinger || 'pop', 15);
-  return dedupeTracks([...fullLength, ...itunesFallback]);
+  // Prioritize tracks matching the user's favorite singer across all languages (YouTube + iTunes + Audius)
+  const singerPool = dedupeTracks([...ytSinger, ...itunesSinger, ...audiusSinger]).sort(() => 0.5 - Math.random());
+  const mixed = dedupeTracks([...singerPool, ...audiusTrending]);
+  return mixed;
 }
 
 export async function searchAllMusic(query: string): Promise<Track[]> {
-  const [audius, itunes] = await Promise.all([
-    searchAudiusTracks(query, 18),
+  const [ytTracks, itunesTracks, audiusTracks] = await Promise.all([
+    searchYouTubeMusic(query),
     searchITunesTracks(query, 15),
+    searchAudiusTracks(query, 10),
   ]);
-  return dedupeTracks([...audius, ...itunes]);
+  return dedupeTracks([...ytTracks, ...itunesTracks, ...audiusTracks]);
 }

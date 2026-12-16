@@ -21,6 +21,7 @@ export default function GlobalPlayer() {
     toggleShuffle,
     repeatMode,
     toggleRepeatMode,
+    playbackEngine,
     lyrics,
     syncedLyrics,
     lyricsLoading,
@@ -139,8 +140,11 @@ export default function GlobalPlayer() {
   const pct = duration > 0 ? Math.min(100, Math.max(0, (progress / duration) * 100)) : 0;
   const fmt = (t: number) => !Number.isFinite(t) || t < 0 ? '0:00' : `${Math.floor(t / 60)}:${Math.floor(t % 60).toString().padStart(2, '0')}`;
   const isFullTrack =
+    playbackEngine === 'youtube' ||
+    currentTrack.source === 'youtube' ||
     currentTrack.source === 'audius' ||
     currentTrack.source === 'custom' ||
+    currentTrack.id.startsWith('yt-') ||
     currentTrack.id.startsWith('audius-') ||
     currentTrack.id.startsWith('custom-') ||
     duration > 45;
