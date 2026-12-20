@@ -14,6 +14,11 @@ const metaStore = localforage.createInstance({
 const DEFAULT_API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
 const HOSTED_FALLBACK_API = 'https://mytune-gamma.vercel.app';
 const objectUrlCache = new Map<string, string>();
+const YT_CACHE_STORAGE_KEY = 'mytune_yt_vids_v1';
+
+// In-memory index of cached offline track IDs so online tracks skip IndexedDB in 0ms
+let offlineIdsSet: Set<string> | null = null;
+let offlineIndexPromise: Promise<Set<string>> | null = null;
 
 export const CUSTOM_SERVER_KEY = 'mytune_custom_api_base';
 
@@ -23,6 +28,26 @@ export interface AudioResolution {
   proxyUrl?: string;
   isOfflineCached: boolean;
   isDirectFull: boolean;
+}
+
+export function warmOfflineIndex(): Promise<Set<string>> {
+  if (offlineIdsSet) return Promise.resolve(offlineIdsSet);
+  if (offlineIndexPromise) return offlineIndexPromise;
+  offlineIndexPromise = metaStore
+    .keys()
+    .then((keys) => {
+      offlineIdsSet = new Set(keys);
+      return offlineIdsSet;
+    })
+    .catch(() => {
+      offlineIdsSet = new Set();
+      return offlineIdsSet;
+    });
+  return offlineIndexPromise;
+}
+
+export function hasOfflineTrackFast(trackId: string): boolean {
+  return Boolean(offlineIdsSet?.has(trackId));
 }
 
 export function getCustomApiBase(): string {
@@ -55,7 +80,7 @@ export function setCustomApiBase(url: string) {
   } catch {}
 }
 
-function isDirectFullStream(track: { id: string; preview_url: string; source?: string }): boolean {
+export function isDirectFullStream(track: { id: string; preview_url: string; source?: string }): boolean {
   return (
     track.source === 'audius' ||
     track.source === 'custom' ||
@@ -88,15 +113,20 @@ export const resolveAudioSource = async (track: {
   source?: string;
 }): Promise<AudioResolution> => {
   try {
-    const cachedBlob = await audioStore.getItem<Blob>(`audio_${track.id}`);
-    if (cachedBlob) {
-      const blobUrl = await getBlobObjectUrl(track.id, cachedBlob);
-      return {
-        url: blobUrl,
-        fallbackUrl: track.preview_url,
-        isOfflineCached: true,
-        isDirectFull: true,
-      };
+    // Only touch IndexedDB when we know (or haven't indexed yet) that this track could be offline
+    const maybeOffline = !offlineIdsSet || offlineIdsSet.has(track.id);
+    if (maybeOffline) {
+      const cachedBlob = await audioStore.getItem<Blob>(`audio_${track.id}`);
+      if (cachedBlob) {
+        offlineIdsSet?.add(track.id);
+        const blobUrl = await getBlobObjectUrl(track.id, cachedBlob);
+        return {
+          url: blobUrl,
+          fallbackUrl: track.preview_url,
+          isOfflineCached: true,
+          isDirectFull: true,
+        };
+      }
     }
 
     // Audius, custom uploads, and Supabase storage already stream full-length directly
@@ -116,7 +146,7 @@ export const resolveAudioSource = async (track: {
     );
     if (hasPersonalServer && apiBase) {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 6000);
+      const timer = setTimeout(() => controller.abort(), 4500);
       try {
         const searchRes = await fetch(
           `${apiBase}/api/stream?q=${encodeURIComponent(`${track.title} ${track.artist}`)}`,
@@ -159,6 +189,38 @@ export const resolveAudioSource = async (track: {
 };
 
 const ytVideoIdCache = new Map<string, string[]>();
+const inFlightYtSearch = new Map<string, Promise<string[]>>();
+
+// Hydrate persistent YouTube video ID cache from sessionStorage once
+try {
+  const saved = sessionStorage.getItem(YT_CACHE_STORAGE_KEY);
+  if (saved) {
+    const parsed = JSON.parse(saved) as Record<string, string[]>;
+    for (const [k, v] of Object.entries(parsed)) {
+      if (Array.isArray(v) && v.length > 0) ytVideoIdCache.set(k, v);
+    }
+  }
+} catch {}
+
+function persistYtCache() {
+  try {
+    const obj: Record<string, string[]> = {};
+    let count = 0;
+    for (const [k, v] of ytVideoIdCache.entries()) {
+      obj[k] = v;
+      if (++count >= 250) break;
+    }
+    sessionStorage.setItem(YT_CACHE_STORAGE_KEY, JSON.stringify(obj));
+  } catch {}
+}
+
+export function getCachedYouTubeIds(trackId: string): string[] | null {
+  if (trackId.startsWith('yt-') && trackId.length > 3) {
+    return ytVideoIdCache.get(trackId) || [trackId.slice(3)];
+  }
+  const cached = ytVideoIdCache.get(trackId);
+  return cached && cached.length > 0 ? cached : null;
+}
 
 export const resolveYouTubeVideoIds = async (
   track: {
@@ -178,32 +240,46 @@ export const resolveYouTubeVideoIds = async (
     return [track.id.slice(3)];
   }
 
-  const candidates: string[] = [];
-  if (track.id.startsWith('yt-') && track.id.length > 3) {
-    candidates.push(track.id.slice(3));
-  }
+  const inflightKey = `${track.id}:${includeAlternates ? 'alt' : 'std'}`;
+  const existingPromise = inFlightYtSearch.get(inflightKey);
+  if (existingPromise) return existingPromise;
 
-  try {
-    const res = await fetch(
-      getApiUrl(`/api/stream?mode=search&q=${encodeURIComponent(`${track.title} ${track.artist}`)}`),
-      { signal: AbortSignal.timeout(5500) }
-    );
-    if (res.ok) {
-      const data = await res.json();
-      for (const vid of data?.videoIds || []) {
-        if (typeof vid === 'string' && !candidates.includes(vid)) {
-          candidates.push(vid);
+  const task = (async () => {
+    const candidates: string[] = [];
+    if (track.id.startsWith('yt-') && track.id.length > 3) {
+      candidates.push(track.id.slice(3));
+    }
+
+    try {
+      const res = await fetch(
+        getApiUrl(`/api/stream?mode=search&q=${encodeURIComponent(`${track.title} ${track.artist}`)}`),
+        { signal: AbortSignal.timeout(5500) }
+      );
+      if (res.ok) {
+        const data = await res.json();
+        for (const vid of data?.videoIds || []) {
+          if (typeof vid === 'string' && !candidates.includes(vid)) {
+            candidates.push(vid);
+          }
         }
       }
+    } catch {
+      // Return any direct ID we had
     }
-  } catch {
-    // Return any direct ID we had
-  }
 
-  if (candidates.length > 0) {
-    ytVideoIdCache.set(track.id, candidates);
+    if (candidates.length > 0) {
+      ytVideoIdCache.set(track.id, candidates);
+      persistYtCache();
+    }
+    return candidates;
+  })();
+
+  inFlightYtSearch.set(inflightKey, task);
+  try {
+    return await task;
+  } finally {
+    inFlightYtSearch.delete(inflightKey);
   }
-  return candidates;
 };
 
 export const prefetchTrackSource = (track: Track | undefined) => {
@@ -237,6 +313,7 @@ export const listOfflineTracks = async (): Promise<Track[]> => {
 };
 
 export const removeOfflineTrack = async (trackId: string): Promise<void> => {
+  offlineIdsSet?.delete(trackId);
   await Promise.all([
     audioStore.removeItem(`audio_${trackId}`),
     metaStore.removeItem(trackId),
@@ -274,6 +351,7 @@ export const downloadAndCacheTrack = async (track: Track): Promise<'downloaded' 
           source: track.source,
         }).catch(() => {}),
       ]);
+      offlineIdsSet?.add(track.id);
 
       const ext = blob.type.includes('mp4') || blob.type.includes('m4a') ? 'm4a' : 'mp3';
       const objectUrl = await getBlobObjectUrl(track.id, blob);

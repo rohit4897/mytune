@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import toast from 'react-hot-toast';
 import { supabase } from '../lib/supabase';
 import { usePlayer, Track } from '../context/PlayerContext';
-import { downloadAndCacheTrack } from '../lib/offlineCache';
+import { downloadAndCacheTrack, prefetchTrackSource } from '../lib/offlineCache';
 import { fetchDiscoverTracks, searchAudiusTracks } from '../lib/musicApi';
 
 function formatDur(sec?: number) {
@@ -13,14 +13,19 @@ function formatDur(sec?: number) {
 }
 
 export default function Discover() {
-  const { queue, currentTrack, loadQueue, playQueue, next, toggle, isPlaying, insertNext } = usePlayer();
+  const { queue, currentTrack, loadQueue, playQueue, next, toggle, isPlaying, isLoading, insertNext } = usePlayer();
   const [loading, setLoading] = useState(true);
   const [likedTracks, setLikedTracks] = useState<Set<string>>(new Set());
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const queueRef = useRef<Track[]>(queue);
   const currentTrackRef = useRef<Track | null>(currentTrack);
   const isProgrammaticScrollRef = useRef(false);
+  const scrollInitiatedTrackIdRef = useRef<string | null>(null);
   const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const settleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const wheelLockedRef = useRef(false);
+  const wheelAccumRef = useRef(0);
+  const wheelCooldownTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => { queueRef.current = queue; }, [queue]);
   useEffect(() => { currentTrackRef.current = currentTrack; }, [currentTrack]);
@@ -42,7 +47,10 @@ export default function Discover() {
         if (queueRef.current.length === 0) {
           const singer = user?.user_metadata?.favorite_singer || 'pop';
           const tracks = await fetchDiscoverTracks(singer);
-          if (tracks.length > 0) loadQueue(tracks);
+          if (tracks.length > 0) {
+            loadQueue(tracks);
+            tracks.slice(0, 4).forEach((t) => prefetchTrackSource(t));
+          }
         }
       } catch (err) {
         console.error('Discover init error', err);
@@ -65,48 +73,100 @@ export default function Discover() {
     }
   };
 
-  // Sync scroll position when currentTrack changes from GlobalPlayer controls
+  // Sync scroll position when currentTrack changes from external controls (Next/Prev/MiniPlayer)
   useEffect(() => {
-    if (currentTrack && scrollContainerRef.current) {
-      const index = queueRef.current.findIndex(t => t.id === currentTrack.id);
-      if (index !== -1) {
-        const slide = scrollContainerRef.current.children[index] as HTMLElement | undefined;
-        const container = scrollContainerRef.current;
-        if (slide && Math.abs(container.scrollTop - slide.offsetTop) > 10) {
-          isProgrammaticScrollRef.current = true;
-          if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
-          slide.scrollIntoView({ behavior: 'smooth' });
-          scrollTimerRef.current = setTimeout(() => {
-            isProgrammaticScrollRef.current = false;
-          }, 550);
-        }
+    if (!currentTrack || !scrollContainerRef.current) return;
+    if (scrollInitiatedTrackIdRef.current === currentTrack.id) {
+      scrollInitiatedTrackIdRef.current = null;
+      return;
+    }
+    const index = queueRef.current.findIndex(t => t.id === currentTrack.id);
+    if (index !== -1) {
+      const container = scrollContainerRef.current;
+      const targetTop = index * container.clientHeight;
+      if (Math.abs(container.scrollTop - targetTop) > 16) {
+        isProgrammaticScrollRef.current = true;
+        if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
+        container.scrollTo({ top: targetTop, behavior: 'smooth' });
+        scrollTimerRef.current = setTimeout(() => {
+          isProgrammaticScrollRef.current = false;
+        }, 550);
       }
     }
   }, [currentTrack?.id]);
 
-  // IntersectionObserver — change track when user swipes/scrolls to a new card
+  // Strict 1-song-per-swipe scrolling: debounce scroll settle + lock wheel inertia to ±1 step
   useEffect(() => {
     const container = scrollContainerRef.current;
     if (!container || queue.length === 0) return;
 
-    const observer = new IntersectionObserver((entries) => {
-      if (isProgrammaticScrollRef.current) return;
-      for (const entry of entries) {
-        if (entry.isIntersecting) {
-          const trackId = entry.target.getAttribute('data-track-id');
-          if (trackId && currentTrackRef.current?.id !== trackId) {
-            const index = queueRef.current.findIndex(t => t.id === trackId);
-            if (index !== -1) {
-              playQueue(queueRef.current, index);
-            }
-          }
-        }
-      }
-    }, { root: container, threshold: 0.85, rootMargin: '0px' });
+    const commitSettledIndex = (idx: number) => {
+      const safeIdx = Math.max(0, Math.min(idx, queueRef.current.length - 1));
+      const track = queueRef.current[safeIdx];
+      if (!track || currentTrackRef.current?.id === track.id) return;
+      scrollInitiatedTrackIdRef.current = track.id;
+      playQueue(queueRef.current, safeIdx);
+    };
 
-    Array.from(container.children).forEach(child => observer.observe(child));
-    return () => observer.disconnect();
-  }, [queue, playQueue]);
+    const handleSettled = () => {
+      if (isProgrammaticScrollRef.current) return;
+      const h = container.clientHeight;
+      if (h <= 0) return;
+      const idx = Math.round(container.scrollTop / h);
+      commitSettledIndex(idx);
+    };
+
+    const handleScroll = () => {
+      if (isProgrammaticScrollRef.current) return;
+      if (settleTimerRef.current) clearTimeout(settleTimerRef.current);
+      settleTimerRef.current = setTimeout(handleSettled, 130);
+    };
+
+    const handleWheel = (e: WheelEvent) => {
+      if (queueRef.current.length <= 1) return;
+      e.preventDefault();
+      if (wheelLockedRef.current) return;
+
+      wheelAccumRef.current += e.deltaY;
+      if (Math.abs(wheelAccumRef.current) < 24) return;
+
+      const direction = wheelAccumRef.current > 0 ? 1 : -1;
+      wheelAccumRef.current = 0;
+      wheelLockedRef.current = true;
+
+      const h = container.clientHeight;
+      const currentIdx = h > 0 ? Math.round(container.scrollTop / h) : 0;
+      const nextIdx = Math.max(0, Math.min(currentIdx + direction, queueRef.current.length - 1));
+
+      if (nextIdx !== currentIdx) {
+        isProgrammaticScrollRef.current = true;
+        if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
+        container.scrollTo({ top: nextIdx * h, behavior: 'smooth' });
+        commitSettledIndex(nextIdx);
+        scrollTimerRef.current = setTimeout(() => {
+          isProgrammaticScrollRef.current = false;
+        }, 520);
+      }
+
+      if (wheelCooldownTimerRef.current) clearTimeout(wheelCooldownTimerRef.current);
+      wheelCooldownTimerRef.current = setTimeout(() => {
+        wheelLockedRef.current = false;
+      }, 520);
+    };
+
+    container.addEventListener('scroll', handleScroll, { passive: true });
+    container.addEventListener('scrollend', handleSettled as EventListener);
+    container.addEventListener('wheel', handleWheel, { passive: false });
+
+    return () => {
+      container.removeEventListener('scroll', handleScroll);
+      container.removeEventListener('scrollend', handleSettled as EventListener);
+      container.removeEventListener('wheel', handleWheel);
+      if (settleTimerRef.current) clearTimeout(settleTimerRef.current);
+      if (wheelCooldownTimerRef.current) clearTimeout(wheelCooldownTimerRef.current);
+      if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
+    };
+  }, [queue.length, playQueue]);
 
   const handleLike = async (track: Track) => {
     if (likedTracks.has(track.id)) {
@@ -177,8 +237,8 @@ export default function Discover() {
   return (
     <div
       ref={scrollContainerRef}
-      className="relative w-full h-full bg-black overflow-y-scroll snap-y snap-proximity no-scrollbar"
-      style={{ touchAction: 'pan-y' }}
+      className="relative w-full h-full bg-black overflow-y-scroll snap-y snap-mandatory no-scrollbar"
+      style={{ touchAction: 'pan-y', overscrollBehaviorY: 'contain' }}
     >
       {queue.map((track) => {
         const isLiked = likedTracks.has(track.id);
@@ -188,7 +248,8 @@ export default function Discover() {
           <div
             key={track.id}
             data-track-id={track.id}
-            className="relative w-full h-full snap-center flex-shrink-0 overflow-hidden"
+            className="relative w-full h-full snap-start snap-always flex-shrink-0 overflow-hidden"
+            style={{ scrollSnapAlign: 'start', scrollSnapStop: 'always' }}
           >
             {/* Full-bleed ambient background */}
             <div
@@ -241,9 +302,13 @@ export default function Discover() {
                       className="w-12 h-12 rounded-full flex items-center justify-center active:scale-90 transition-transform bg-[#C8F560]"
                       style={{ boxShadow: '0 4px 22px rgba(200,245,96,0.4)' }}
                     >
-                      <span className="material-symbols-outlined text-black text-2xl" style={{ fontVariationSettings: "'FILL' 1" }}>
-                        {isPlaying ? 'pause' : 'play_arrow'}
-                      </span>
+                      {isLoading && !isPlaying ? (
+                        <div className="w-5 h-5 border-[2.5px] border-black/80 border-t-transparent rounded-full animate-spin" />
+                      ) : (
+                        <span className="material-symbols-outlined text-black text-2xl" style={{ fontVariationSettings: "'FILL' 1" }}>
+                          {isPlaying ? 'pause' : 'play_arrow'}
+                        </span>
+                      )}
                     </button>
                     <button
                       onClick={() => next(true)}

@@ -12,6 +12,7 @@ export default function GlobalPlayer() {
     queue,
     queueIndex,
     isPlaying,
+    isLoading,
     progress,
     duration,
     toggle,
@@ -26,6 +27,10 @@ export default function GlobalPlayer() {
     lyrics,
     syncedLyrics,
     lyricsLoading,
+    lyricsMode,
+    setLyricsMode,
+    hasAltLyrics,
+    hasRomanLyrics,
     sleepTimerEndsAt,
     sleepOnTrackEnd,
     setSleepTimer,
@@ -463,9 +468,13 @@ export default function GlobalPlayer() {
                 className="w-16 h-16 rounded-full flex items-center justify-center shadow-2xl active:scale-90 transition-transform"
                 style={{ background: '#D2EA7C', boxShadow: '0 8px 32px rgba(210,234,124,0.4)' }}
               >
-                <span className="material-symbols-outlined text-black text-4xl" style={{ fontVariationSettings: "'FILL' 1" }}>
-                  {isPlaying ? 'pause' : 'play_arrow'}
-                </span>
+                {isLoading && !isPlaying ? (
+                  <div className="w-7 h-7 border-[3px] border-black/80 border-t-transparent rounded-full animate-spin" />
+                ) : (
+                  <span className="material-symbols-outlined text-black text-4xl" style={{ fontVariationSettings: "'FILL' 1" }}>
+                    {isPlaying ? 'pause' : 'play_arrow'}
+                  </span>
+                )}
               </button>
 
               <button onClick={() => next(true)} className="p-2 text-white/80 active:text-white transition-colors">
@@ -502,6 +511,33 @@ export default function GlobalPlayer() {
                   <span className="material-symbols-outlined text-sm" style={{ fontVariationSettings: "'FILL' 1" }}>queue_music</span>
                   Up Next ({queue.length})
                 </button>
+                {panelTab === 'lyrics' && hasAltLyrics && !lyricsLoading && (
+                  <div className="ml-auto flex items-center gap-1 bg-black/30 rounded-full p-0.5 border border-white/10">
+                    <button
+                      onClick={() => setLyricsMode('en')}
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold transition-colors ${lyricsMode === 'en' ? 'bg-[#D2EA7C] text-black' : 'text-white/55 hover:text-white'}`}
+                      title="English lyrics"
+                    >
+                      EN
+                    </button>
+                    {hasRomanLyrics && (
+                      <button
+                        onClick={() => setLyricsMode('roman')}
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold transition-colors ${lyricsMode === 'roman' ? 'bg-[#D2EA7C] text-black' : 'text-white/55 hover:text-white'}`}
+                        title="Romanized (English letters)"
+                      >
+                        ABC
+                      </button>
+                    )}
+                    <button
+                      onClick={() => setLyricsMode('original')}
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold transition-colors ${lyricsMode === 'original' ? 'bg-[#D2EA7C] text-black' : 'text-white/55 hover:text-white'}`}
+                      title="Original language"
+                    >
+                      Orig
+                    </button>
+                  </div>
+                )}
                 {lyricsLoading && panelTab === 'lyrics' && (
                   <div className="w-3 h-3 border-2 border-[#D2EA7C] border-t-transparent rounded-full animate-spin ml-auto" />
                 )}
@@ -626,9 +662,13 @@ export default function GlobalPlayer() {
               onClick={toggle}
               className="w-8 h-8 rounded-full flex items-center justify-center shadow-md active:scale-90 transition-transform mx-0.5 bg-[#C8F560]"
             >
-              <span className="material-symbols-outlined text-black text-[20px]" style={{ fontVariationSettings: "'FILL' 1" }}>
-                {isPlaying ? 'pause' : 'play_arrow'}
-              </span>
+              {isLoading && !isPlaying ? (
+                <div className="w-4 h-4 border-2 border-black/80 border-t-transparent rounded-full animate-spin" />
+              ) : (
+                <span className="material-symbols-outlined text-black text-[20px]" style={{ fontVariationSettings: "'FILL' 1" }}>
+                  {isPlaying ? 'pause' : 'play_arrow'}
+                </span>
+              )}
             </button>
 
             <button onClick={() => next(true)} className="p-1 text-white/65 active:text-white transition-colors">
