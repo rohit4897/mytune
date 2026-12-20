@@ -135,8 +135,10 @@ export default function Create() {
   };
 
   const handleImport = async () => {
-    const trimmedUrl = importUrl.trim();
-    const isInstagram = trimmedUrl.includes('instagram.com');
+    const rawInput = importUrl.trim();
+    const extractedUrlMatch = rawInput.match(/https?:\/\/[^\s]+/i);
+    const trimmedUrl = extractedUrlMatch ? extractedUrlMatch[0] : rawInput;
+    const isInstagram = trimmedUrl.includes('instagram.com') || trimmedUrl.includes('instagr.am');
     let finalTitle = importTitle.trim();
     let finalArtist = importArtist.trim();
     let finalCoverUrl = `https://picsum.photos/seed/${Date.now()}/500/500`;
@@ -154,32 +156,82 @@ export default function Create() {
 
       if (isInstagram) {
         try {
-          const apiBase = getCustomApiBase();
-          const instaRes = await fetch(`${apiBase}/api/insta`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              url: trimmedUrl,
-              ...(apifyToken.trim() ? { apifyToken: apifyToken.trim() } : {}),
-            }),
-          });
+          const customBase = getCustomApiBase();
+          const hostedBase = 'https://mytune-gamma.vercel.app';
+          const isSameHostAsHosted =
+            typeof window !== 'undefined' && window.location.origin === hostedBase;
+          const baseCandidates = Array.from(
+            new Set([customBase, isSameHostAsHosted ? '' : hostedBase].filter((b) => b !== undefined))
+          );
+
+          let instaRes: Response | null = null;
+          let activeBase = customBase;
+          let lastFetchError: any = null;
+
+          for (const candidateBase of baseCandidates) {
+            try {
+              const res = await fetch(`${candidateBase}/api/insta`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  url: trimmedUrl,
+                  ...(apifyToken.trim() ? { apifyToken: apifyToken.trim() } : {}),
+                }),
+              });
+              instaRes = res;
+              activeBase = candidateBase;
+              if (res.status !== 502 && res.status !== 503 && res.status !== 504) {
+                break;
+              }
+            } catch (networkErr) {
+              lastFetchError = networkErr;
+            }
+          }
+
+          if (!instaRes) {
+            throw new Error(
+              lastFetchError?.message
+                ? `Could not connect to extractor server (${lastFetchError.message}). Check your internet and try again.`
+                : 'Could not connect to extractor server. Check your internet and try again.'
+            );
+          }
 
           const instaData = await instaRes.json().catch(() => ({}));
           if (!instaRes.ok) {
             if (instaRes.status === 401) setShowTokenField(true);
-            throw new Error(instaData?.error || 'Instagram extraction failed');
+            throw new Error(instaData?.error || `Instagram extraction failed (HTTP ${instaRes.status})`);
+          }
+
+          if (instaData?.usedServerFallback && apifyToken.trim()) {
+            setApifyToken('');
+            try { localStorage.removeItem('mytune_apify_token'); } catch {}
+            toast('Your old saved Apify token failed — used server token instead.');
           }
 
           if (!finalTitle) finalTitle = instaData.suggestedTitle || `Insta Reel ${new Date().toLocaleDateString()}`;
           if (!finalArtist) finalArtist = instaData.suggestedArtist || 'Instagram Audio';
           if (instaData.coverUrl) finalCoverUrl = instaData.coverUrl;
 
-          // Fetch media bytes through our CORS-free proxy first, fallback to direct URL
-          let mediaRes = await fetch(`${apiBase}${instaData.proxyPath}`);
-          if (!mediaRes.ok && instaData.videoUrl) {
-            mediaRes = await fetch(instaData.videoUrl);
+          // Fetch media bytes through our CORS-free proxy first, fallback cleanly to direct URL on network or HTTP errors
+          let mediaRes: Response | null = null;
+          const mediaUrlsToTry = [
+            instaData.proxyPath ? `${activeBase}${instaData.proxyPath}` : '',
+            instaData.proxyPath && activeBase !== hostedBase ? `${hostedBase}${instaData.proxyPath}` : '',
+            instaData.videoUrl || '',
+          ].filter(Boolean);
+
+          for (const mediaCandidate of mediaUrlsToTry) {
+            try {
+              const candidateRes = await fetch(mediaCandidate);
+              if (candidateRes.ok) {
+                mediaRes = candidateRes;
+                break;
+              }
+            } catch {
+              // Try next media URL candidate
+            }
           }
-          if (!mediaRes.ok) throw new Error('Failed to download Instagram media stream');
+          if (!mediaRes) throw new Error('Failed to download Instagram media stream');
 
           const audioBlob = await mediaRes.blob();
           const fileName = `insta-${Date.now()}.mp4`;
@@ -521,20 +573,35 @@ export default function Create() {
 
             {showTokenField ? (
               <div className="flex flex-col gap-1.5">
-                <input
-                  value={apifyToken}
-                  onChange={e => {
-                    const val = e.target.value;
-                    setApifyToken(val);
-                    try {
-                      if (val.trim()) localStorage.setItem('mytune_apify_token', val.trim());
-                      else localStorage.removeItem('mytune_apify_token');
-                    } catch {}
-                  }}
-                  placeholder="Apify Token (apify_api_...)"
-                  className="w-full bg-[#110D17] border border-[#C8F560]/40 rounded-xl p-3 text-white placeholder-white/30 text-xs"
-                />
-                <p className="text-[11px] text-white/45">Saved privately on your device only (or set APIFY_TOKEN in Vercel).</p>
+                <div className="flex gap-2">
+                  <input
+                    value={apifyToken}
+                    onChange={e => {
+                      const val = e.target.value;
+                      setApifyToken(val);
+                      try {
+                        if (val.trim()) localStorage.setItem('mytune_apify_token', val.trim());
+                        else localStorage.removeItem('mytune_apify_token');
+                      } catch {}
+                    }}
+                    placeholder="Optional override token (apify_api_...)"
+                    className="flex-1 bg-[#110D17] border border-[#C8F560]/40 rounded-xl p-3 text-white placeholder-white/30 text-xs"
+                  />
+                  {apifyToken && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setApifyToken('');
+                        try { localStorage.removeItem('mytune_apify_token'); } catch {}
+                        setShowTokenField(false);
+                      }}
+                      className="px-3 rounded-xl bg-white/10 text-white/80 hover:bg-white/20 text-xs font-bold"
+                    >
+                      Reset
+                    </button>
+                  )}
+                </div>
+                <p className="text-[11px] text-white/45">Server Apify token is already active. Leave blank unless you want to override it on this device.</p>
               </div>
             ) : (
               <button
@@ -542,7 +609,7 @@ export default function Create() {
                 onClick={() => setShowTokenField(true)}
                 className="self-start text-xs text-white/45 hover:text-[#C8F560] underline"
               >
-                {apifyToken ? 'Update Apify Token' : 'Use my Apify Token'}
+                {apifyToken ? 'Using custom Apify Token (Edit / Reset)' : 'Override Apify Token (Optional)'}
               </button>
             )}
 
